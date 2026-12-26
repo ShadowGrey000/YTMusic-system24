@@ -108,4 +108,6 @@ Edit the `--m24-*` custom properties at the top of [`extension/theme.css`](exten
 
 ## License
 
-[Personal use terms](LICENSE). Visual style inspired by [refact0r/system24](https://github.com/refact0r/system24) (MIT); no upstream stylesheet code is bundled.
+Copyright © 2026 ShadowGrey000. All Rights Reserved. Free for personal, non-commercial use. See [LICENSE](LICENSE) for details.
+
+Visual style inspired by [refact0r/system24](https://github.com/refact0r/system24) (MIT); no upstream stylesheet code is bundled.
