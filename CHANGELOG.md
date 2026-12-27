@@ -2,9 +2,14 @@
 
 All notable changes to **YT Music // system24** are documented in this file.
 
+## 2.3.1
+
+- **Windows app** — Download the experimental x64 app as a ZIP and run it without installing Rust. The theme is included. The executable now reports the same version as the release.
+- **Browser extension** — Chrome and Edge users get a separate ZIP with `manifest.json` at the top level. Both downloads include a separate SHA-256 checksum file.
+
 ## 2.3.0
 
-- Added an experimental **Windows app** in [`app/`](app/): YouTube Music in its own small window with this theme built in, a mini player, close to tray, performance and memory saving modes, audio only, and an ad blocker. It has to be built from source for now; see the README.
+- Added an experimental **Windows app** in [`app/`](app/): YouTube Music in its own small window with this theme built in, a mini player, close to tray, performance and memory saving modes, audio only, and an ad blocker. The app was available as source code only in this release.
 - Fixed the **Media only** button and the automatic opening of the player page after the window has been narrow. YouTube Music then keeps a second, hidden player bar, and the extension could pick that one.
 
 ## 2.2.3

@@ -1,40 +1,75 @@
-name: Release extension
+name: Release Windows app and browser extension
 on:
   push:
     tags: ['v*']
 permissions:
   contents: read
+
 jobs:
   checks:
     uses: ./.github/workflows/verify.yml
+
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build Windows x64 app and package both downloads
+        run: |
+          cargo build --manifest-path app/Cargo.toml --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Item app/target/release/ytmusic-system24.exe).VersionInfo.ProductVersion
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Unexpected Windows app version" }
+          python scripts/package.py $env:GITHUB_REF_NAME dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads
+          path: dist/
+          if-no-files-found: error
+
   publish:
-    needs: checks
+    needs: [checks, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-      - name: Package the extension and verify the documented download
-        env:
-          TZ: UTC
+          name: downloads
+          path: dist
+      - name: Verify archives and prepare release notes
         run: |
           set -euo pipefail
-          version=$(node -p "require('./extension/manifest.json').version")
-          test "$GITHUB_REF_NAME" = "v$version"
-          file="YTMusic-system24-v$version.zip"
-          git archive --format=zip --mtime=2000-01-01T00:00:00Z -o "$file" HEAD:extension
-          sha256sum "$file" > "$file.sha256"
-          grep -Fq "/releases/download/v$version/$file" README.md
-          grep -Fq "$(cut -d' ' -f1 "$file.sha256")" README.md
-          awk -v heading="## $version" '/^## / {active=($0==heading); next} active' CHANGELOG.md > notes.md
+          tag="$GITHUB_REF_NAME"
+          app="YTMusic-system24-App-Windows-x64-$tag.zip"
+          extension="YTMusic-system24-Extension-$tag.zip"
+          (cd dist && sha256sum -c *.sha256)
+          test "$(unzip -Z1 "dist/$app")" = ytmusic-system24.exe
+          unzip -p "dist/$extension" manifest.json | jq -e --arg tag "$tag" '("v" + .version) == $tag'
+          base="https://github.com/$GITHUB_REPOSITORY"
+          for file in "$app" "$extension"; do
+            grep -Fq "/releases/download/$tag/$file" README.md
+          done
+          grep -Fq "$(cut -d' ' -f1 "dist/$extension.sha256")" README.md
+          awk -v heading="## ${tag#v}" '/^## / {active=($0==heading); next} active' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md
-          sed -n '/^### One-command installation/,/^### Manual download/{ /^### Manual download/d; /^Continue with step/d; p; }' README.md >> notes.md
-          echo "Enable Developer mode in your browser’s extensions page and select **Load unpacked**. Choose the extracted folder. To update, extract over the old folder and reload the extension." >> notes.md
-      - name: Publish
+          cat >> notes.md <<EOF
+
+          ## Windows app
+          [Download the Windows x64 ZIP]($base/releases/download/$tag/$app). Extract it and run **ytmusic-system24.exe**. The theme is built in. Requires Microsoft Edge WebView2.
+
+          ![Windows app]($base/raw/$tag/docs/app.webp)
+
+          ## Browser extension
+          [Download the Chrome and Edge ZIP]($base/releases/download/$tag/$extension). Extract it, enable Developer mode on the extensions page and select **Load unpacked**. Choose the folder containing manifest.json.
+
+          [Setup, updates and troubleshooting]($base/blob/$tag/README.md)
+          EOF
+      - name: Publish both ZIPs and checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "YT Music // system24 $GITHUB_REF_NAME" --notes-file notes.md "YTMusic-system24-$GITHUB_REF_NAME.zip" "YTMusic-system24-$GITHUB_REF_NAME.zip.sha256"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "YT Music // system24 $GITHUB_REF_NAME" --notes-file notes.md dist/*.zip dist/*.sha256

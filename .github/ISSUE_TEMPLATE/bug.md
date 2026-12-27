@@ -1,9 +1,12 @@
 ---
 name: Bug report
-about: Report a problem with the extension or the Windows app
+about: Report a problem with the Windows app or the browser extension
 ---
 
-Which version are you using? Include the browser or WebView2 version and your operating system.
+Which download and version are you using?
+
+- [ ] Windows app — include Windows and WebView2 versions
+- [ ] Browser extension — include Chrome or Edge version and operating system
 
 What steps reproduce the problem? Include any theme or performance settings that matter.
 
