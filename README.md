@@ -36,6 +36,26 @@ An illuminated grid, moving light beams, bracketed panels and a cursor with a li
 
 ## Install
 
+### One-command installation
+
+This downloads v2.2.3, checks its SHA-256 hash and extracts it into `YTMusic-system24-v2.2.3` in your home folder. It stops if that folder already exists.
+
+**Windows PowerShell**
+
+```powershell
+& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-v2.2.3"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.2.3/YTMusic-system24-v2.2.3.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "ad93ec7573467b782f810314c892685ed872109108d1773a36e6680fb4b65af6") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
+```
+
+**macOS or Linux**
+
+```sh
+(set -e; d="$HOME/YTMusic-system24-v2.2.3"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.2.3/YTMusic-system24-v2.2.3.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^ad93ec7573467b782f810314c892685ed872109108d1773a36e6680fb4b65af6 " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
+```
+
+Continue with step 2 below. Keep the extension folder in place after loading it.
+
+### Manual download and browser setup
+
 1. Download `YTMusic-system24-v2.2.3.zip` from the [latest release](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/latest) and extract it to a folder you will keep. The browser loads the extension from that folder.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
