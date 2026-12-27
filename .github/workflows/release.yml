@@ -1,0 +1,40 @@
+name: Release extension
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  checks:
+    uses: ./.github/workflows/verify.yml
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Package the extension and verify the documented download
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./extension/manifest.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+          file="YTMusic-system24-v$version.zip"
+          git archive --format=zip --mtime=2000-01-01T00:00:00Z -o "$file" HEAD:extension
+          sha256sum "$file" > "$file.sha256"
+          grep -Fq "/releases/download/v$version/$file" README.md
+          grep -Fq "$(cut -d' ' -f1 "$file.sha256")" README.md
+          awk -v heading="## $version" '/^## / {active=($0==heading); next} active' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          sed -n '/^### One-command installation/,/^### Manual download/{ /^### Manual download/d; /^Continue with step/d; p; }' README.md >> notes.md
+          echo "Enable Developer mode in your browser’s extensions page and select **Load unpacked**. Choose the extracted folder. To update, extract over the old folder and reload the extension." >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "YT Music // system24 $GITHUB_REF_NAME" --notes-file notes.md "YTMusic-system24-$GITHUB_REF_NAME.zip" "YTMusic-system24-$GITHUB_REF_NAME.zip.sha256"

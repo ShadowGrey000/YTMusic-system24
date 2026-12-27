@@ -79,6 +79,10 @@ If your computer struggles with the effects, turn on **Save resources**. To keep
 
 Updating keeps the Classic style until you switch. After editing extension files locally, repeat steps 2 and 3.
 
+### Uninstall
+
+Open `chrome://extensions` or `edge://extensions`, find YT Music // system24 and click **Remove**. You can then delete the extracted folder.
+
 ## Windows app (experimental)
 
 [`app/`](app/) is a small Rust program that opens YouTube Music in its own window with this theme built in. It uses the Microsoft Edge WebView2 Runtime that comes with Windows 11, so the program itself is under 1 MB. There is no download yet. To build it, install [Rust](https://rustup.rs/) with the Visual Studio C++ build tools, then:
@@ -135,6 +139,16 @@ The extension runs only on `https://music.youtube.com/*`. The only permission is
 Disable **Theme enabled** to remove the root styling attribute immediately. All theme rules are gated behind opt-in root attributes. Uninstalling the extension and refreshing also restores YouTube Music's original appearance.
 
 ## Verification and limits
+
+For maintainers preparing a new release, set the manifest version and add its changelog section. From a clean checkout with the extension changes committed, run these commands in Bash with a Git version that supports --mtime on Linux.
+
+```sh
+version=$(node -p "require('./extension/manifest.json').version")
+TZ=UTC git archive --format=zip --mtime=2000-01-01T00:00:00Z -o "YTMusic-system24-v$version.zip" HEAD:extension
+sha256sum "YTMusic-system24-v$version.zip"
+```
+
+Update the version and checksum in both install commands and the manual download instructions before tagging. The release workflow checks the tag, runs the extension and app checks, and verifies the ZIP against the README before publishing. This process applies to releases after v2.3.0.
 
 Run `node scripts/verify.mjs` from the repository root to execute the bundled checks. Local checks verify:
 
