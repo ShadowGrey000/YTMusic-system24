@@ -629,8 +629,8 @@ html[data-m24][data-m24-style="hud"] .m24-hud-beam::after { content: ""; positio
 html[data-m24][data-m24-style="hud"] .m24-hud-glow { width: 100%; height: 100%; }
 html[data-m24][data-m24-style="hud"] #m24-hud > .m24-hud-scrim {
   background:
-    radial-gradient(circle at center, rgba(12, 12, 12, .08), rgba(12, 12, 12, .5)),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, .015) 0 1px, transparent 1px 3px);
+    radial-gradient(circle at center, rgba(12, 12, 12, .08), rgba(12, 12, 12, calc(.5 * var(--m24-opt-vignette,1)))),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, calc(.015 * var(--m24-opt-scanlines,1))) 0 1px, transparent 1px 3px);
 }
 @keyframes m24-hud-blink { 50%, to { opacity: 0; } }
 html[data-m24][data-m24-style="hud"] :is(body, ytmusic-app, ytmusic-browse-response, ytmusic-search-page, ytmusic-player-page) { background: transparent !important; }
@@ -649,7 +649,7 @@ html[data-m24][data-m24-style="hud"] :is(ytmusic-carousel-shelf-renderer, ytmusi
 html[data-m24][data-m24-style="hud"] ytmusic-player-page #side-panel {
   background: var(--m24-card) !important;
   border-color: var(--m24-line) !important;
-  box-shadow: 0 0 42px color-mix(in srgb, var(--m24-accent) 8%, transparent), 0 24px 60px rgba(0, 0, 0, .55);
+  box-shadow: 0 0 42px color-mix(in srgb, var(--m24-accent) var(--m24-opt-glow,8%), transparent), 0 24px 60px rgba(0, 0, 0, .55);
 }
 html[data-m24][data-m24-style="hud"][data-m24-glow] :is(ytmusic-carousel-shelf-renderer, ytmusic-shelf-renderer, ytmusic-playlist-shelf-renderer, ytmusic-grid-renderer):hover,
 html[data-m24][data-m24-style="hud"][data-m24-glow] ytmusic-player-page #side-panel:hover { box-shadow: 0 0 calc(var(--m24-glow-size, 12px) * 2) color-mix(in srgb, var(--m24-accent) 30%, transparent); }
@@ -772,3 +772,37 @@ html[data-m24][data-m24-style="hud"] #m24-cursor { position: fixed; top: 0; left
 @media (prefers-reduced-motion: reduce) {
   html[data-m24] *, html[data-m24] *::before, html[data-m24] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+html[data-m24][data-m24-opt-app-hide-chips] body ytmusic-browse-response ytmusic-chip-cloud-renderer { display: none !important; }
+html[data-m24][data-m24-opt-app-round-artists] body ytmusic-two-row-item-renderer[has-circle-cropped-thumbnail] :is(a.image-wrapper, ytmusic-thumbnail-renderer, yt-img-shadow, img):is(a, img, ytmusic-thumbnail-renderer, yt-img-shadow, #m24-round) { border-radius: 50% !important; }
+html[data-m24] #m24-hud > canvas:first-child { opacity:var(--m24-opt-grid); }
+html[data-m24] #m24-hud > .m24-hud-orbs { opacity:var(--m24-opt-ambient); }
+html[data-m24][data-m24-opt-blur] #m24-hud { filter:blur(var(--m24-opt-wallpaper-blur)); }
+html[data-m24][data-m24-style=hud] .m24-hud-beam { height:calc(1.5px * var(--m24-opt-beam-width)); background:linear-gradient(90deg, transparent,var(--m24-opt-light-color,var(--m24-accent))); }
+html[data-m24] :is(yt-formatted-string, yt-attributed-string, input, h1,h2,h3) { letter-spacing:var(--m24-opt-letter-spacing); word-spacing:var(--m24-opt-word-spacing); }
+html[data-m24]:not([data-m24-opt-font-weight=site]) yt-formatted-string {font-weight:var(--m24-opt-font-weight)!important}
+html[data-m24]:not([data-m24-opt-heading-weight=site]) :is(h1,h2,h3,#header-group yt-formatted-string) {font-weight:var(--m24-opt-heading-weight)!important}
+html[data-m24]:not([data-m24-opt-heading-case=site]) :is(h1,h2,h3,#header-group yt-formatted-string) {text-transform:var(--m24-opt-heading-case)!important}
+html[data-m24][data-m24-opt-head] :is(h1,h2,h3,#header-group yt-formatted-string) {color:var(--m24-opt-heading)!important}
+html[data-m24]:not([data-m24-opt-ligatures]) body * {font-variant-ligatures:none!important}
+html[data-m24]:not([data-m24-opt-square]) body * {border-radius: max(8px,var(--m24-radius))!important}
+html[data-m24][data-m24-style="hud"]:not([data-m24-opt-brackets]) :is(ytmusic-carousel-shelf-renderer,ytmusic-player-page #side-panel)::before,
+html[data-m24][data-m24-style="hud"]:not([data-m24-opt-brackets]) :is(ytmusic-carousel-shelf-renderer,ytmusic-player-page #side-panel)::after {content:none!important}
+html[data-m24][data-m24-opt-text-glow]:not([data-m24-saver]) yt-formatted-string,
+html[data-m24][data-m24-opt-link-glow]:not([data-m24-saver]) a:hover {text-shadow:0 0 8px var(--m24-accent)!important}
+html[data-m24][data-m24-opt-filter] :is(img,video) {filter:var(--m24-opt-image)!important}
+html[data-m24][data-m24-opt-filter][data-m24-opt-media-hover] :is(img,video):hover {filter:none!important}
+html[data-m24][data-m24-opt-radius] body :is(img,video) {border-radius:var(--m24-opt-media-radius)!important}
+html[data-m24][data-m24-opt-media-border] :is(img,video) {outline:1px solid var(--m24-accent)}
+html[data-m24][data-m24-opt-media-glow]:not([data-m24-saver]) :is(img,video) {box-shadow:0 0 calc(.2px * var(--m24-opt-media-glow-strength)) var(--m24-accent)!important}
+html[data-m24][data-m24-opt-shade] body::after {content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483647;background:linear-gradient(rgb(0 0 0 / calc(var(--m24-opt-page-dim)*.01)),rgb(0 0 0 / calc(var(--m24-opt-page-dim)*.01))),rgb(255 130 25 / calc(var(--m24-opt-warmth)*.003))}
+html[data-m24][data-m24-opt-still-page] body * {animation:none!important;transition:none!important}
+html[data-m24][data-m24-opt-scrollbar=thin] * {scrollbar-width:thin}
+html[data-m24][data-m24-opt-scrollbar=none] * {scrollbar-width:none}
+html[data-m24][data-m24-opt-accent-scrollbar] * {scrollbar-color:var(--m24-accent) var(--m24-bg)}
+html[data-m24][data-m24-opt-selection=accent] ::selection {background:var(--m24-accent);color:#111}
+html[data-m24][data-m24-opt-selection=soft] ::selection {background:var(--m24-accent-bg);color:var(--m24-text)}
+html[data-m24][data-m24-opt-selection=invert] ::selection {background:white;color:black}
+html[data-m24][data-m24-opt-focus-ring=thin] :focus-visible {outline:1px solid var(--m24-accent)!important}
+html[data-m24][data-m24-opt-focus-ring=thick] :focus-visible {outline:3px solid var(--m24-accent)!important}
+html[data-m24][data-m24-opt-focus-ring=glow] :focus-visible {box-shadow:0 0 12px var(--m24-accent)!important}

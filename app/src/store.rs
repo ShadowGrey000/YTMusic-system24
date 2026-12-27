@@ -61,6 +61,7 @@ fn unpack(dir: PathBuf, files: Files) -> io::Result<PathBuf> {
 }
 
 pub struct State {
+    pub cache: u64,
     pub performance: bool,
     pub auto_performance: bool,
     pub max_memory_saving: bool,
@@ -83,6 +84,7 @@ impl State {
 
     fn text(&self) -> String {
         let Self {
+            cache: _,
             performance,
             auto_performance,
             max_memory_saving,
@@ -113,6 +115,7 @@ impl State {
                 .unwrap_or(default)
         };
         Self {
+            cache: 0,
             performance: switch("performance", false),
             auto_performance: switch("auto_performance", true),
             max_memory_saving: switch("max_memory_saving", false),

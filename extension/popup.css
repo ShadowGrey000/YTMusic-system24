@@ -27,6 +27,8 @@
   background: var(--bracket) 0 0 / 12px 2px, var(--bracket) 0 0 / 2px 12px, var(--bracket) 100% 100% / 12px 2px, var(--bracket) 100% 100% / 2px 12px, #0c0c0cd6;
 }
 * { box-sizing: border-box; }
+/* Browsers shrink the text of extension pages to 75% and replace their font. */
+:root > body { font-family: inherit; font-size: inherit; }
 body { width: 360px; max-height: 580px; overflow-y: auto; margin: 0; padding: 18px; }
 header { display: flex; gap: 12px; align-items: center; padding-bottom: 16px; }
 .mark { color: var(--p24-accent); font-size: 26px; }
@@ -58,3 +60,13 @@ a { color: var(--p24-accent); text-underline-offset: 3px; }
 .open { display: block; padding: 11px; border: 1px solid var(--p24-accent-border); text-decoration: none; text-align: center; }
 .open:hover { background: var(--p24-accent-bg); border-color: var(--p24-accent); }
 footer { margin-top: 16px; font-size: 10px; color: #999; }
+input[type=text],input[type=number],textarea { font:inherit; background:#141414; color:inherit; border:1px solid #444; padding:6px; height:auto; width:48%; cursor:text; }
+textarea { width:100%; min-height:90px; margin:9px 0; resize:vertical; }
+input[type=color] { width:34px; height:23px; margin-left:auto; }
+.row select { max-width:57%; }
+.row output { color:#aaa; font-size:11px; }
+details button { margin:4px 4px 4px 0; }
+fieldset {min-width:0}
+input[type=file] { width:100%; min-width:0; height:auto; margin:8px 0; font:inherit; }
+.row:has(input[type=color]) { gap:6px; flex-wrap:wrap; }
+input[type=file]::file-selector-button { font:inherit; color:var(--p24-accent); padding:6px; background:#191919; border:1px solid var(--p24-accent-border); cursor:pointer; }

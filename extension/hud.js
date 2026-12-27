@@ -2,7 +2,37 @@
   "use strict";
   // HUD style: the illuminated grid backdrop and vector cursor. theme.js owns the
   // preferences; this file only follows the attributes it sets on the root element.
-  const WATCHED = ["data-m24", "data-m24-style", "data-m24-accent", "data-m24-hud-motion", "data-m24-hud-cursor", "data-m24-paused", "data-m24-media", "data-m24-media-fill"];
+  function readEffects(computed) {
+    const read = name => computed.getPropertyValue(name).trim();
+    const number = (name, fallbackValue) => { const n = parseFloat(read(name)); return Number.isFinite(n) ? n : fallbackValue; };
+    return {
+      direction: read('--m24-opt-beam-direction') || 'both',
+      beamLength: number('--m24-opt-beam-length', 1),
+      beamWidth: number('--m24-opt-beam-width', 1),
+      particleSize: number('--m24-opt-particle-size', 1),
+      roundParticles: read('--m24-opt-particle-shape') === 'round',
+      trailWidth: number('--m24-opt-trail-width', 1),
+      trailFade: number('--m24-opt-trail-fade', 1),
+      rippleSize: number('--m24-opt-ripple-size', 1),
+      roundRipples: read('--m24-opt-ripple-shape') === 'round',
+      frameMs: 1000 / number('--m24-opt-fps', Infinity)
+    };
+  }
+  // A particle by its top left corner, and a ripple around its center.
+  function drawParticle(context, x, y, size, round) {
+    if (!round) return context.fillRect(x, y, size, size);
+    context.beginPath();
+    context.arc(x + size / 2, y + size / 2, size / 2, 0, 6.3);
+    context.fill();
+  }
+  function drawRipple(context, x, y, radius, round) {
+    if (!round) return context.strokeRect(x - radius, y - radius, radius * 2, radius * 2);
+    context.beginPath();
+    context.arc(x, y, radius, 0, 6.3);
+    context.stroke();
+  }
+
+  const WATCHED = ["data-m24-mini", "data-m24-cover", "data-m24", "data-m24-style", "data-m24-accent", "data-m24-hud-motion", "data-m24-hud-cursor", "data-m24-paused", "data-m24-media", "data-m24-media-fill", "data-m24-opt-ripple", "data-m24-opt-app-rails", "data-m24-opt-app-sparks", "data-m24-opt-app-pointer-box", "style"];
   const INTERACTIVE = "a, button, input, select, textarea, [role='button'], [role='tab'], [role='menuitem'], [role='slider'], tp-yt-paper-tab, yt-icon-button, ytmusic-player-queue-item, ytmusic-two-row-item-renderer, ytmusic-guide-entry-renderer, ytmusic-av-toggle .song-button, ytmusic-av-toggle .video-button";
   const GRID = 48;
   const FRAME_MS = 1000 / 60;
@@ -10,6 +40,9 @@
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
   let accent = "121, 199, 214";
+  // The Light, Beams, Particles, and Trail settings, read from the shared --m24-opt-* properties.
+  let fx = readEffects(getComputedStyle(root));
+  let light = accent, brightness = 1, speed = 1, beamCount = 11, particleCount = 32, trailLength = 26, rippling = true;
 
   function element(tag, id, className) {
     const node = document.createElement(tag);
@@ -61,14 +94,34 @@
   }
 
   // Assigning to fillStyle normalizes any CSS color, so edited accents work too.
-  function readAccent() {
+  function readColor(computed, name, fallback) {
+    const value = computed.getPropertyValue(name).trim();
+    if (!value) return fallback;
     const context = document.createElement("canvas").getContext("2d");
-    context.fillStyle = getComputedStyle(root).getPropertyValue("--m24-accent").trim();
+    context.fillStyle = value;
     const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(context.fillStyle);
-    return hex ? hex.slice(1).map(part => parseInt(part, 16)).join(", ") : accent;
+    return hex ? hex.slice(1).map(part => parseInt(part, 16)).join(", ") : fallback;
+  }
+
+  function readSettings() {
+    const computed = getComputedStyle(root);
+    const setting = (name, fallback, min, max) => {
+      const number = parseFloat(computed.getPropertyValue(name));
+      return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
+    };
+    fx = readEffects(computed);
+    accent = readColor(computed, "--m24-accent", accent);
+    light = readColor(computed, "--m24-opt-light-color", accent);
+    brightness = setting("--m24-opt-light-brightness-num", 75, 0, 150) / 75;
+    speed = setting("--m24-opt-light-speed-num", 100, 5, 400) / 100;
+    beamCount = setting("--m24-opt-beam-count", 11, 0, 24);
+    particleCount = setting("--m24-opt-particle-count", 32, 0, 80);
+    trailLength = setting("--m24-opt-trail-length", 26, 0, 45);
+    rippling = root.hasAttribute("data-m24-opt-ripple");
   }
 
   const rgba = alpha => `rgba(${accent}, ${alpha})`;
+  const lit = alpha => `rgba(${light}, ${Math.min(1, alpha * brightness)})`;
 
   const backdrop = (() => {
     let host, frame, topStrip, orbs, motionLayer, glow, observer, pageObserver;
@@ -89,7 +142,7 @@
       g.fillRect(x, y, w, h);
     }
 
-    function light(g, x, y, size) {
+    function lamp(g, x, y, size) {
       g.fillStyle = rgba(0.9);
       g.fillRect(x, y, size, size);
     }
@@ -106,7 +159,7 @@
     function strip(g, alternate) {
       if (width < 760) return;
       box(g, 49, 14, 174, 28);
-      light(g, 58, 23, 10);
+      lamp(g, 58, 23, 10);
       bar(g, 77, 22, 78, 12);
       bar(g, 163, 22, 48, 12);
       box(g, 231, 14, 105, 28);
@@ -119,7 +172,7 @@
           bar(g, 243 + i * 7, 30, 3, 3);
         }
       }
-      if (!alternate) light(g, 243, 23, 3);
+      if (!alternate) lamp(g, 243, 23, 3);
       g.strokeStyle = "#333333";
       g.beginPath();
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -139,7 +192,7 @@
       bar(g, 22, 22, 13, 13);
       if (height >= 440) {
         box(g, 14, 50, 28, 134);
-        light(g, 23, 59, 10);
+        lamp(g, 23, 59, 10);
         bar(g, 22, 78, 12, 52);
         bar(g, 22, 138, 12, 36);
       }
@@ -154,7 +207,7 @@
             bar(g, 35 - size, 201 + i * 7, size, 4);
           }
         }
-        if (alternate) light(g, 23, 202, 3);
+        if (alternate) lamp(g, 23, 202, 3);
       }
     }
 
@@ -168,7 +221,7 @@
       g.stroke();
       // Phones have no spare margin for the side instruments; keep only the grid.
       const top = fit(topStrip, width, 56);
-      if (width < 620) return;
+      if (width < 620 || !rails) return;
       top.lineWidth = 1;
       for (const flipX of [false, true]) {
         mirrored(top, flipX, false, strip);
@@ -184,6 +237,7 @@
 
     function animate(node, keyframes, options, next) {
       const animation = node.animate(keyframes, options);
+      animation.playbackRate = speed;
       running.add(animation);
       if (held) animation.pause();
       animation.onfinish = () => {
@@ -191,6 +245,10 @@
         next?.();
         animation.cancel();
       };
+    }
+
+    function updateSpeed() {
+      for (const animation of running) if (animation.playbackRate !== speed) animation.playbackRate = speed;
     }
 
     function updateHold() {
@@ -223,16 +281,16 @@
     // Whenever the page does update, the browser also revisits every animated
     // element, so keep their number small.
     function launchBeam(beam, midway) {
-      const horizontal = Math.random() > 0.45;
+      const horizontal = fx.direction === "both" ? Math.random() > 0.45 : fx.direction === "horizontal";
       const forward = Math.random() > 0.5;
-      const length = 90 + Math.random() * 140;
+      const length = (90 + Math.random() * 140) * fx.beamLength;
       const extent = horizontal ? width : height;
       const lanes = Math.max(1, Math.floor((horizontal ? height : width) / GRID) - 1);
       const lane = (1 + Math.floor(Math.random() * lanes)) * GRID;
       const turn = (horizontal ? 0 : 90) + (forward ? 0 : 180);
       const at = along => `translate(${horizontal ? along : lane}px, ${horizontal ? lane : along}px) rotate(${turn}deg)`;
       beam.style.width = `${length}px`;
-      beam.style.opacity = 0.35 + Math.random() * 0.45;
+      beam.style.opacity = Math.min(1, (0.35 + Math.random() * 0.45) * brightness);
       // The beam turns around its tail, so it starts and ends fully out of view.
       const from = forward ? -length : extent + length;
       const to = forward ? extent : 0;
@@ -250,10 +308,10 @@
       for (let i = 0; i < count; i++) {
         const x = Math.random() * width;
         const y = Math.random() * height;
-        const size = 1.2 + Math.random() * 1.8;
-        g.fillStyle = rgba(0.3 + Math.random() * 0.7);
-        g.fillRect(x, y, size, size);
-        g.fillRect(x, y + height, size, size);
+        const size = (1.2 + Math.random() * 1.8) * fx.particleSize;
+        g.fillStyle = lit(0.3 + Math.random() * 0.7);
+        drawParticle(g, x, y, size, fx.roundParticles);
+        drawParticle(g, x, y + height, size, fx.roundParticles);
       }
       animate(sheet, { transform: ["translateY(0)", `translateY(${-height}px)`] }, { duration: height / speed * 1000, iterations: Infinity });
     }
@@ -261,8 +319,10 @@
     function populate() {
       clearMotion();
       if (!animated || !width || !height) return;
-      const beams = Array.from({ length: 4 }, () => element("div", "", "m24-hud-beam"));
-      const particles = [element("canvas", "", "m24-hud-particles"), element("canvas", "", "m24-hud-particles")];
+      // Four elements stand for the default of 11 beams, because each one costs time here.
+      const beams = Array.from({ length: Math.ceil(beamCount * 4 / 11) }, () => element("div", "", "m24-hud-beam"));
+      const counts = [Math.ceil(particleCount * 0.55), Math.floor(particleCount * 0.45)].filter(Boolean);
+      const particles = counts.map(() => element("canvas", "", "m24-hud-particles"));
       const glowCanvas = element("canvas", "", "m24-hud-glow");
       // The light is a soft blur, so a quarter of the resolution looks the same.
       glow = fit(direct(glowCanvas), width, height, 0.25);
@@ -274,8 +334,7 @@
         { transform: "translate(-1%, 7%) scale(0.97)" }
       ], { duration: 19000, delay: -performance.now(), iterations: Infinity, direction: "alternate" });
       for (const beam of beams) launchBeam(beam, true);
-      launchParticles(particles[0], 20, 13);
-      launchParticles(particles[1], 16, 24);
+      particles.forEach((canvas, i) => launchParticles(canvas, counts[i], i ? 24 : 13));
     }
 
     function resize() {
@@ -300,11 +359,11 @@
       glow.clearRect(glowX - 241, glowY - 241, 482, 482);
       glowX = pointerX;
       glowY = pointerY;
-      const light = glow.createRadialGradient(glowX, glowY, 0, glowX, glowY, 240);
-      light.addColorStop(0, rgba(0.12));
-      light.addColorStop(0.5, rgba(0.04));
-      light.addColorStop(1, rgba(0));
-      glow.fillStyle = light;
+      const spot = glow.createRadialGradient(glowX, glowY, 0, glowX, glowY, 240);
+      spot.addColorStop(0, lit(0.12));
+      spot.addColorStop(0.5, lit(0.04));
+      spot.addColorStop(1, lit(0));
+      glow.fillStyle = spot;
       glow.fillRect(glowX - 240, glowY - 240, 480, 480);
     }
 
@@ -363,15 +422,16 @@
     }
 
     return {
-      sync(enabled, motion, recolor, pause) {
+      sync(enabled, motion, recolor, relight, pause) {
         paused = pause;
         updateHold();
+        updateSpeed();
         if (!enabled) return unmount();
         const changed = animated !== motion;
         animated = motion;
         if (!host) return mount();
         if (recolor && width && height) drawFrame();
-        if (changed || recolor) populate();
+        if (changed || recolor || relight) populate();
       }
     };
   })();
@@ -379,7 +439,6 @@
   // The arrow is a native cursor image, so it never lags behind a busy page. Only
   // the effects around it are painted.
   const cursor = (() => {
-    const MAX_TRAIL = 26;
     // Browsers drop cursor images over 32px near the window edges.
     const SPRITE = 32;
     const INSET = 2;
@@ -470,8 +529,8 @@
         visible = true;
       }
       trail.push({ x: x + 2, y: y + 2, life: 1 });
-      if (trail.length > MAX_TRAIL) trail.shift();
-      if (travelled > 8 && sparks.length < 36) {
+      while (trail.length > trailLength) trail.shift();
+      if (root.hasAttribute("data-m24-opt-app-sparks") && trailLength > 0 && travelled > 8 && sparks.length < 36) {
         sparks.push({
           x: x + 2 + (Math.random() - 0.5) * 4,
           y: y + 2 + (Math.random() - 0.5) * 4,
@@ -492,7 +551,7 @@
     }
 
     function onDown() {
-      if (visible) ripples.push({ x: x + 2, y: y + 2, radius: 4, life: 1 });
+      if (visible && rippling) ripples.push({ x: x + 2, y: y + 2, radius: 4, life: 1 });
       wake();
     }
 
@@ -521,14 +580,14 @@
       lagY += (y - lagY) * ease;
       focus += (targetFocus - focus) * ease;
 
-      for (const point of trail) point.life -= 0.055 * step;
+      for (const point of trail) point.life -= 0.055 * fx.trailFade * step;
       trail = trail.filter(point => point.life > 0);
       context.lineCap = context.lineJoin = "round";
       for (let i = 1; i < trail.length; i++) {
         const taper = i / trail.length;
         const alpha = taper * trail[i].life;
-        stroke(trail[i - 1], trail[i], rgba((alpha * 0.26).toFixed(3)), Math.max(1, taper * 10));
-        stroke(trail[i - 1], trail[i], rgba((alpha * 0.85).toFixed(3)), Math.max(0.8, taper * 3.2));
+        stroke(trail[i - 1], trail[i], rgba((alpha * 0.26).toFixed(3)), Math.max(1, taper * 10 * fx.trailWidth));
+        stroke(trail[i - 1], trail[i], rgba((alpha * 0.85).toFixed(3)), Math.max(0.8, taper * 3.2 * fx.trailWidth));
       }
       for (const spark of sparks) {
         spark.x += spark.vx * step;
@@ -541,12 +600,14 @@
       context.lineCap = "butt";
       context.lineJoin = "miter";
       for (const ripple of ripples) {
-        ripple.radius += 2.6 * step;
-        ripple.life -= 0.055 * step;
-        square(ripple.x, ripple.y, ripple.radius, Math.max(0, ripple.life) * 0.85, 1.4);
+        ripple.radius += 2.6 * fx.trailFade * fx.rippleSize * step;
+        ripple.life -= 0.055 * fx.trailFade * step;
+        context.strokeStyle = rgba((Math.max(0, ripple.life) * 0.85).toFixed(3));
+        context.lineWidth = 1.4;
+        drawRipple(context, ripple.x, ripple.y, ripple.radius, fx.roundRipples);
       }
       ripples = ripples.filter(ripple => ripple.life > 0);
-      if (focus > 0.01) square(lagX + 2, lagY + 2, 11 + focus * 4, focus * 0.9, 1);
+      if (focus > 0.01 && root.hasAttribute("data-m24-opt-app-pointer-box")) square(lagX + 2, lagY + 2, 11 + focus * 4, focus * 0.9, 1);
 
       // Stop once everything has settled, so an idle pointer costs nothing.
       const settled = Math.abs(x - lagX) < 0.1 && Math.abs(y - lagY) < 0.1 && Math.abs(targetFocus - focus) < 0.01;
@@ -606,15 +667,18 @@
     };
   })();
 
+  let rails = false;
   function sync() {
     if (!document.body) return;
-    const enabled = root.hasAttribute("data-m24") && root.getAttribute("data-m24-style") === "hud";
+    const enabled = !root.hasAttribute("data-m24-mini") && root.hasAttribute("data-m24") && root.getAttribute("data-m24-style") === "hud";
     const mediaFilled = root.hasAttribute("data-m24-media") && root.hasAttribute("data-m24-media-fill");
-    const previous = accent;
-    if (enabled) accent = readAccent();
-    const motion = root.hasAttribute("data-m24-hud-motion") && !reducedMotion.matches;
+    const lights = () => [light, brightness, speed, beamCount, particleCount, fx.direction, fx.beamLength, fx.particleSize, fx.roundParticles].join();
+    const previous = accent, previousLights = lights(), hadRails = rails;
+    if (enabled) readSettings();
+    rails = root.hasAttribute("data-m24-opt-app-rails");
+    const motion = root.hasAttribute("data-m24-hud-motion") && !reducedMotion.matches && brightness > 0;
     const paused = root.hasAttribute("data-m24-paused");
-    backdrop.sync(enabled && !mediaFilled, motion, accent !== previous, paused);
+    backdrop.sync(enabled && !mediaFilled, motion, accent !== previous || rails !== hadRails, lights() !== previousLights, paused);
     cursor.sync(enabled && root.hasAttribute("data-m24-hud-cursor") && finePointer.matches && !reducedMotion.matches, accent !== previous, paused);
   }
 

@@ -51,7 +51,12 @@ pub fn active(base: &Path) -> io::Result<Option<PathBuf>> {
     let path = base.join(POINTER);
     match fs::read_to_string(&path) {
         Ok(value) => {
-            let folder = PathBuf::from(value);
+            let folder = match value.strip_prefix("account:") {
+                Some(name) if valid_name(name) => {
+                    base.join("accounts").join(format!("user-{name}"))
+                }
+                _ => PathBuf::from(value),
+            };
             if existing(&folder) {
                 return Ok(Some(folder));
             }
@@ -202,7 +207,12 @@ fn activate(base: &Path, current: &Path, destination: &Path, copy: bool) -> io::
         validate_destination(current, destination)?;
         fs::create_dir(destination)?;
         let result = (|| {
-            for name in ["browser", "state.txt"] {
+            for name in ["browser", "state.txt", "desktop.json", "resume.txt"] {
+                if matches!(name, "desktop.json" | "resume.txt")
+                    && !current.join(name).try_exists()?
+                {
+                    continue;
+                }
                 copy_tree(&current.join(name), &destination.join(name))?;
             }
             fs::write(destination.join(MARKER), SIGNATURE)
@@ -216,9 +226,77 @@ fn activate(base: &Path, current: &Path, destination: &Path, copy: bool) -> io::
     if !existing(destination) {
         return Err(io::Error::other("The chosen profile is unavailable."));
     }
+    write_pointer(
+        base,
+        destination.to_str().ok_or_else(|| io::Error::other("Invalid folder name"))?,
+    )
+}
+
+fn write_pointer(base: &Path, value: &str) -> io::Result<()> {
     let temp = base.join("profile.txt.tmp");
-    fs::write(&temp, destination.to_str().ok_or_else(|| io::Error::other("Invalid folder name"))?)?;
-    fs::rename(temp, pointer)
+    fs::write(&temp, value)?;
+    fs::rename(temp, base.join(POINTER))
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+pub fn named(base: &Path, name: &str) -> io::Result<()> {
+    if !valid_name(name) {
+        return Err(io::Error::other("Use 1–32 letters, numbers, - or _."));
+    }
+    let profiles = base.join("accounts");
+    fs::create_dir_all(&profiles)?;
+    let folder = profiles.join(format!("user-{name}"));
+    if !folder.try_exists()? {
+        fs::create_dir(&folder)?;
+        fs::create_dir(folder.join("browser"))?;
+        fs::write(folder.join(MARKER), SIGNATURE)?;
+    }
+    if !existing(&folder) {
+        return Err(io::Error::other("Invalid account folder."));
+    }
+    // A named profile should follow the portable folder when its drive letter changes.
+    write_pointer(base, &format!("account:{name}"))
+}
+
+pub fn names(base: &Path) -> Vec<String> {
+    let mut list: Vec<_> = fs::read_dir(base.join("accounts"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| existing(&f.path()))
+        .filter_map(|f| f.file_name().to_str()?.strip_prefix("user-").map(str::to_owned))
+        .collect();
+    list.sort();
+    list
+}
+
+pub fn portable_dir() -> io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name("YTMusic-data"))
+}
+
+pub fn portable(on: bool) -> io::Result<()> {
+    let dir = portable_dir()?;
+    if on {
+        if !dir.try_exists()? {
+            fs::create_dir(&dir)?;
+            fs::write(dir.join(MARKER), SIGNATURE)?;
+        }
+        if fs::read_to_string(dir.join(MARKER))? != SIGNATURE {
+            return Err(io::Error::other("Folder already in use"));
+        }
+        fs::write(dir.join(".portable"), SIGNATURE)
+    } else {
+        fs::remove_file(dir.join(".portable"))
+    }
+}
+pub fn is_portable() -> bool {
+    portable_dir()
+        .is_ok_and(|dir| fs::read_to_string(dir.join(".portable")).is_ok_and(|s| s == SIGNATURE))
 }
 
 #[cfg(test)]
@@ -272,5 +350,32 @@ mod tests {
         assert_eq!(active(&base).unwrap().unwrap(), base);
         assert!(base.join("browser/EBWebView/Default/test.db").exists());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn named_profile_follows_moved_base() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("portable");
+        named(&base, "Alpha").unwrap();
+        let moved = root.path().join("moved");
+        fs::rename(base, &moved).unwrap();
+        assert_eq!(active(&moved).unwrap().unwrap(), moved.join("accounts/user-Alpha"));
+    }
+
+    #[test]
+    fn named_profiles_are_isolated_and_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        for bad in ["", "..", "a/b", r"C:\test", "a.b"] {
+            assert!(named(base, bad).is_err());
+        }
+        named(base, "first").unwrap();
+        let a = active(base).unwrap().unwrap();
+        fs::write(a.join("desktop.json"), "{}").unwrap();
+        named(base, "second").unwrap();
+        assert!(!active(base).unwrap().unwrap().join("desktop.json").exists());
+        named(base, "first").unwrap();
+        assert_eq!(names(base), ["first", "second"]);
+        assert_eq!(active(base).unwrap().unwrap(), a);
     }
 }

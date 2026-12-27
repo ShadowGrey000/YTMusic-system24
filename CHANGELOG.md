@@ -2,6 +2,28 @@
 
 All notable changes to **YT Music // system24** are documented in this file.
 
+## 2.5.0
+
+### Windows app
+
+- **Settings** — The **[theme]** button is now **[Settings]**. The window has five tabs, a search box (**Ctrl+F**), larger text and the theme's own font.
+- **Player** — Standard, compact and vertical mini player layouts with adjustable size, text and opacity. Compact mode, an accent from album art, a sleep timer with fade, and deep sleep in the tray.
+- **Sound** — 10-band equalizer, normalization, volume booster up to 250%, crossfade, audio visualizer and output selection. Floating lyrics can come from the page, an `.lrc` file or, if you turn it on, LRCLIB.
+- **Desktop** — Desktop widget, taskbar progress, global shortcuts, start with Windows, track notifications, and resuming the last song. Music can pause when headphones disconnect and continue after sleep or reconnection.
+- **Discord Rich Presence** — Show the song, cover art and progress, with an optional Listen Along button, custom text, pause behavior and privacy filters. Needs your own Discord application ID.
+- **Profiles** — Named profiles for several accounts, portable mode and private sessions. Gaming mode, battery saver and a memory budget reduce resource use.
+- **Updates** — Check for and install new versions from settings, or automatically at launch. Each download is verified and the previous EXE is kept.
+
+Discord, notifications, automatic lyrics, automatic updates and the audio and desktop extras are off until you turn them on. See the [settings guide](docs/settings.md).
+
+### Windows app and browser extension
+
+- **Theme** — Added 68 controls from Universal // system24: custom colors, 10 font presets plus any installed font, text scale, weight and spacing, HUD lighting, pointer effects, artwork filters and a schedule. Themes can be exported and imported as JSON, including Universal // system24 backups.
+- Widened the range of several layout and typography sliders.
+- Fixed browsers shrinking the text in the extension popup.
+
+The browser extension still uses only the `storage` permission and makes no network requests.
+
 ## 2.4.0
 
 - **Windows app** — Choose where to keep sign-in cookies and settings under **[theme] → Cookies and settings**. New locations receive a copy after WebView2 closes. Switch back to the original profile with **Use default**.

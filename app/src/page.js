@@ -1,4 +1,4 @@
-// Runs inside music.youtube.com: the [mini] and [theme] buttons, the mini player, and
+// Runs inside music.youtube.com: the [mini] and [Settings] buttons, the mini player, and
 // the messages between the page and the app.
 (() => {
   "use strict";
@@ -87,7 +87,7 @@
     button.type = "button";
     button.textContent = text;
     button.title = title;
-    button.style.cssText = `margin-right:12px;padding:6px 8px;border:1px solid #444;background:transparent;color:inherit;font:12px ${FONT};cursor:pointer`;
+    button.style.cssText = `margin-right:12px;padding:6px 8px;border:1px solid #444;background:transparent;color:inherit;font:14px ${FONT};cursor:pointer`;
     button.addEventListener("click", () => send(message));
     return button;
   }
@@ -95,7 +95,7 @@
   buttons.style.cssText = "display:flex;flex:none";
   buttons.append(
     barButton("[mini]", "Mini player (Ctrl+M)", "mini"),
-    barButton("[theme]", "App and theme settings (Ctrl+,)", "settings")
+    barButton("[Settings]", "Settings (Ctrl+,)", "settings")
   );
   function mount() {
     const bar = document.querySelector("ytmusic-nav-bar .right-content, ytmusic-nav-bar #right-content");
@@ -131,17 +131,37 @@
   const STYLE = `
     html[data-m24-mini], html[data-m24-mini] body { overflow: hidden !important; }
     html[data-m24-mini] ytmusic-app { content-visibility: hidden !important; }
-    html[data-m24-mini] body > :not(#m24-mini):not(ytmusic-app) { display: none !important; }
+    html[data-m24-mini] body > :not(#m24-mini):not(#m24-lyrics):not(ytmusic-app) { display: none !important; }
     #m24-mini { position: fixed; inset: 0; z-index: 2147483647; display: grid; grid-template-columns: auto 1fr; gap: 12px;
       padding: 10px 10px 13px; background: var(--m24-panel, #141414); color: var(--m24-text, #cecece);
-      border: 1px solid var(--m24-line, #323232); font: 12px ${FONT}; app-region: drag; user-select: none; box-sizing: border-box; cursor: default; }
-    #m24-mini img { width: 84px; height: 84px; object-fit: cover; background: #0c0c0c; border: 1px solid var(--m24-line, #323232); }
+      border: 1px solid var(--m24-line, #323232); font: calc(12px * var(--mini-scale, 1)) ${FONT}; app-region: drag; user-select: none; box-sizing: border-box; cursor: default; }
+    #m24-mini img { width: clamp(54px, calc(100vh - 26px - var(--mini-extra, 0px)), min(32vw, 320px)); aspect-ratio: 1; align-self: center; object-fit: cover; background: #0c0c0c; border: 1px solid var(--m24-line, #323232); }
+    #m24-mini[data-art="small"] img { width: 48px; }
+    #m24-mini[data-art="large"] img { width: clamp(78px, calc(100vh - 24px - var(--mini-extra, 0px)), min(46vw, 240px)); }
+    #m24-mini[data-art="hidden"] { grid-template-columns: 1fr; }
+    #m24-mini[data-art="hidden"] img { display: none !important; }
     #m24-mini .text { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
     #m24-mini .text div { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    #m24-mini .title { font-size: 14px; padding-right: 58px; }
-    #m24-mini .artist { color: var(--m24-muted, #a0a0a0); }
+    #m24-mini .title { font-size: clamp(12px, calc(4vw * var(--mini-scale, 1)), calc(20px * var(--mini-scale, 1))); padding-right: 58px; }
+    #m24-mini .artist { color: var(--m24-muted, #a0a0a0); font-size: calc(12px * var(--mini-scale, 1)); }
     #m24-mini .controls { display: flex; align-items: center; gap: 4px; }
-    #m24-mini .time { margin-left: auto; color: var(--m24-muted, #a0a0a0); font-size: 11px; }
+    #m24-mini .time { margin-left: auto; color: var(--m24-muted, #a0a0a0); font-size: calc(11px * var(--mini-scale, 1)); }
+    #m24-mini[data-no-controls] .controls button { display: none !important; }
+    #m24-mini[data-no-time] .time { display: none !important; }
+    #m24-mini[data-no-seek] .seek { display: none !important; }
+    #m24-mini[data-layout="compact"] { align-items: center; gap: 8px; padding: 6px 56px 11px 8px; }
+    #m24-mini[data-layout="compact"] img { width: 42px; }
+    #m24-mini[data-layout="compact"] .text { gap: 2px; justify-content: center; }
+    #m24-mini[data-layout="compact"] .title { padding-right: 0; font-size: calc(13px * var(--mini-scale, 1)); }
+    #m24-mini[data-layout="vertical"] { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 8px; padding: 14px 12px 16px; }
+    #m24-mini[data-layout="vertical"] img { width: clamp(64px, 42vh, 200px); }
+    #m24-mini[data-layout="vertical"][data-art="small"] img { width: 52px; }
+    #m24-mini[data-layout="vertical"][data-art="large"] img { width: clamp(92px, 54vh, 240px); }
+    #m24-mini[data-layout="vertical"] .text { width: 100%; align-items: center; gap: 4px; }
+    #m24-mini[data-layout="vertical"] .title { padding-right: 0; max-width: 92%; }
+    #m24-mini[data-layout="vertical"] .artist { max-width: 92%; }
+    #m24-mini[data-layout="vertical"] .controls { justify-content: center; width: 100%; }
+    #m24-mini[data-layout="vertical"] .time { margin-left: 8px; }
     #m24-mini button { app-region: no-drag; padding: 4px; border: 1px solid transparent; background: none; color: inherit; cursor: pointer; line-height: 0; }
     #m24-mini button:hover, #m24-mini button:focus-visible { color: var(--m24-accent, #ff4545); border-color: currentColor; outline: none; }
     #m24-mini svg { width: 20px; height: 20px; fill: currentColor; }
@@ -172,7 +192,20 @@
     return node;
   }
 
-  let mini;
+  let mini, miniOpts = {};
+  function applyMiniStyle() {
+    if (!mini) return;
+    const r = mini.root;
+    const layout = ["standard", "compact", "vertical"].includes(miniOpts.miniLayout) ? miniOpts.miniLayout : "standard";
+    const art = ["small", "medium", "large", "hidden"].includes(miniOpts.miniArt) ? miniOpts.miniArt : "medium";
+    const scale = Math.min(150, Math.max(75, Number(miniOpts.miniFontScale) || 100)) / 100;
+    r.setAttribute("data-layout", layout);
+    r.setAttribute("data-art", art);
+    r.toggleAttribute("data-no-controls", miniOpts.miniShowControls === false);
+    r.toggleAttribute("data-no-time", miniOpts.miniShowTime === false);
+    r.toggleAttribute("data-no-seek", miniOpts.miniShowSeek === false);
+    r.style.setProperty("--mini-scale", String(scale));
+  }
   function buildMini() {
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -194,6 +227,7 @@
       seek);
     root.id = "m24-mini";
     mini = { root, art, title, artist, time, bar, play };
+    applyMiniStyle();
   }
 
   const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -233,11 +267,18 @@
     } else {
       mini.root.remove();
       holdEffects.disconnect();
-      root.toggleAttribute("data-m24-paused", false);
-      // Lets the theme decide again whether its own pause setting applies.
-      dispatchEvent(new Event(document.hasFocus() ? "focus" : "blur"));
+      if (!root.hasAttribute("data-m24-eco")) {
+        root.toggleAttribute("data-m24-paused", false);
+        // Lets the theme decide again whether its own pause setting applies.
+        dispatchEvent(new Event(document.hasFocus() ? "focus" : "blur"));
+      }
     }
   }
+
+  addEventListener("m24-options", event => {
+    miniOpts = event.detail || {};
+    applyMiniStyle();
+  });
 
   addEventListener("m24-app", event => {
     if (event.detail === "mini:on") setMini(true);

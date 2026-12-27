@@ -42,3 +42,6 @@ jobs:
 
       - name: Run extension verification and security checks
         run: node scripts/verify.mjs
+
+      - name: Test optional playback controls and theme presets
+        run: node scripts/desktop.mjs

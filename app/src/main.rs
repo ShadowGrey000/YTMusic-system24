@@ -1,8 +1,13 @@
 #![windows_subsystem = "windows"]
 
+mod desktop;
+mod discord;
+mod lyrics;
 mod profile;
 mod store;
+mod system;
 mod tray;
+mod widget;
 
 use std::{
     os::windows::process::CommandExt,
@@ -16,7 +21,9 @@ use tao::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    platform::windows::{
+        EventLoopBuilderExtWindows, IconExtWindows, WindowBuilderExtWindows, WindowExtWindows,
+    },
     window::{Icon, Theme, Window, WindowBuilder},
 };
 use webview2_com::{
@@ -77,6 +84,17 @@ pub enum UserEvent {
     Command(Command),
     Navigate(String),
     Title(String),
+    Report(serde_json::Value),
+    Manage(serde_json::Value),
+    Updated(String),
+    Discord(u64, String),
+    Lyrics(u64, String, Result<lyrics::LyricsResult, String>),
+    Audio(system::AudioChange),
+    Power(u32),
+    WidgetMoved(i32, i32),
+    Status(String),
+    Scan(String),
+    Suspended(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +104,7 @@ pub enum Command {
     Show,
     Settings,
     Mini,
+    Widget,
     Close,
     Quit,
     Restart,
@@ -148,15 +167,28 @@ fn main() {
 
 fn run() -> Result<(), Error> {
     let mut args = std::env::args().skip(1);
-    let restarted = args.next().as_deref() == Some(RESTARTED);
+    let flag = args.next();
+    let open_settings = flag.as_deref() == Some("--settings");
+    let hidden = flag.as_deref() == Some("--tray");
+    let restarted = flag.as_deref() == Some(RESTARTED);
+    let next = args.next();
+    let private = flag.as_deref() == Some("--private") || next.as_deref() == Some("--private");
     // After a restart, go back to the same song.
-    let start =
-        args.next().filter(|url| restarted && host(url).as_deref() == Some("music.youtube.com"));
+    let start = next.filter(|url| restarted && host(url).as_deref() == Some("music.youtube.com"));
     let Some(_instance) = single_instance(restarted)? else {
         return Ok(());
     };
 
-    let base = store::data_dir()?;
+    let temp = private
+        .then(|| tempfile::Builder::new().prefix("YTMusic-private-").tempdir())
+        .transpose()?;
+    let base = if let Some(dir) = &temp {
+        dir.path().to_owned()
+    } else if profile::is_portable() {
+        profile::portable_dir()?
+    } else {
+        store::data_dir()?
+    };
     let Some(data) = profile::active(&base)? else {
         return Ok(());
     };
@@ -165,10 +197,30 @@ fn run() -> Result<(), Error> {
     let ad_blocker = store::unpack_ad_blocker(&base)?;
     let state = State::load(&data);
 
-    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let desktop = desktop::Desktop::load(&data, private);
+    let start = start.or_else(|| {
+        if desktop.config["resume"] == true { desktop::resume_url(&data) } else { None }
+    });
+    let hot = std::rc::Rc::new(std::cell::RefCell::new(None::<Proxy>));
+    let pending = hot.clone();
+    let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    builder.with_msg_hook(move |raw| {
+        let msg = unsafe { &*raw.cast::<windows::Win32::UI::WindowsAndMessaging::MSG>() };
+        if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_HOTKEY
+            && let Some(cmd) = desktop::KEYS.get(msg.wParam.0.wrapping_sub(1700))
+            && let Some(proxy) = pending.borrow().as_ref()
+        {
+            let _ = proxy.send_event(UserEvent::Command(*cmd));
+            return true;
+        }
+        false
+    });
+    let mut event_loop = builder.build();
     let proxy = event_loop.create_proxy();
+    *hot.borrow_mut() = Some(proxy.clone());
     let window = WindowBuilder::new()
         .with_title(TITLE)
+        .with_visible(!hidden)
         .with_theme(Some(Theme::Dark))
         .with_window_icon(Icon::from_resource(1, None).ok())
         .with_background_color(BACKGROUND)
@@ -177,6 +229,9 @@ fn run() -> Result<(), Error> {
         .with_maximized(state.maximized)
         .build(&event_loop)?;
 
+    system::watch_power(windows::Win32::Foundation::HWND(window.hwnd() as _), proxy.clone());
+    let mut state = state;
+    state.cache = desktop.config["cache"].as_u64().unwrap_or_default().min(2048);
     let mut context = WebContext::new(Some(data.join("browser")));
     let webview = main_webview(&window, &mut context, &proxy, &state)?;
     let themed = proxy.clone();
@@ -190,6 +245,7 @@ fn run() -> Result<(), Error> {
     show_when_asked(&proxy);
 
     let mut app = App {
+        desktop,
         launched_with: engine_options(&state),
         tray: tray::create(&proxy).ok(),
         window,
@@ -207,8 +263,10 @@ fn run() -> Result<(), Error> {
         away: false,
         full: None,
         mini_position: None,
+        mini_size: MINI_SIZE,
     };
 
+    app.init_desktop(hidden);
     let mut next_cleanup =
         app.launched_with.max_memory_saving.then(|| Instant::now() + CLEANUP_INTERVAL);
 
@@ -217,7 +275,11 @@ fn run() -> Result<(), Error> {
             app.free_memory();
             next_cleanup = Some(Instant::now() + CLEANUP_INTERVAL);
         }
-        *control = next_cleanup.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
+        *control = next_cleanup
+            .into_iter()
+            .chain(app.timers())
+            .min()
+            .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
             Event::UserEvent(UserEvent::ThemeReady(result)) => {
                 match result {
@@ -225,6 +287,9 @@ fn run() -> Result<(), Error> {
                     Err(error) => show_error(&format!("The theme could not be loaded.\n\n{error}")),
                 }
                 app.extension_loaded();
+                if open_settings {
+                    app.open_settings(target);
+                }
             }
             Event::UserEvent(UserEvent::AdBlockerReady(result)) => {
                 if let Err(error) = result {
@@ -237,13 +302,73 @@ fn run() -> Result<(), Error> {
                     *control = ControlFlow::Exit;
                 }
             }
+            Event::UserEvent(UserEvent::Manage(value)) => match app.manage(value) {
+                Ok(true) => *control = ControlFlow::Exit,
+                Err(e) => {
+                    app.desktop.status = e.to_string();
+                    app.desktop_settings();
+                }
+                _ => {}
+            },
+            Event::UserEvent(UserEvent::Report(v)) => app.reported(v),
+            Event::UserEvent(UserEvent::Discord(generation, message)) => {
+                if app.desktop.rpc.is_some() && app.desktop.generation == generation {
+                    app.desktop.connection = message;
+                    app.social_status();
+                }
+            }
+            Event::UserEvent(UserEvent::Lyrics(generation, key, result)) => {
+                app.lyrics_loaded(generation, key, result);
+            }
+            Event::UserEvent(UserEvent::Audio(change)) => {
+                app.audio_changed(change);
+            }
+            Event::UserEvent(UserEvent::Power(kind)) => {
+                app.power_changed(kind);
+            }
+            Event::UserEvent(UserEvent::WidgetMoved(x, y)) => {
+                app.widget_moved(x, y);
+            }
+            Event::UserEvent(UserEvent::Updated(msg)) => {
+                app.desktop.updating = false;
+                app.desktop.status = msg;
+                app.desktop_settings();
+            }
+            Event::UserEvent(UserEvent::Status(msg)) => {
+                app.desktop.status = msg;
+                app.desktop_settings();
+            }
+            Event::UserEvent(UserEvent::Suspended(ok)) => {
+                if !ok {
+                    app.desktop.sleeping = false;
+                }
+                if !app.in_tray || app.desktop.playing {
+                    if ok {
+                        app.desktop.sleeping = true;
+                    }
+                    app.wake();
+                } else {
+                    app.sleep_deadline();
+                }
+            }
+            Event::UserEvent(UserEvent::Scan(msg)) => {
+                app.desktop.scanning = false;
+                app.settings_event("storage", serde_json::json!(msg));
+            }
             Event::UserEvent(UserEvent::Navigate(url)) => {
                 let _ = app.webview.load_url(&url);
                 app.show();
             }
             Event::UserEvent(UserEvent::Title(title)) => {
                 let title = if title.is_empty() { TITLE } else { &title };
-                app.window.set_title(title);
+                let caption = if app.desktop.config["showTitle"] == false {
+                    TITLE.to_owned()
+                } else if app.desktop.config["titlebar"] == true {
+                    format!("[ system24 ]   //   {title}")
+                } else {
+                    title.to_owned()
+                };
+                app.window.set_title(&caption);
                 if let Some(tray) = &app.tray {
                     // Windows cuts tooltips off at 127 characters.
                     let _ = tray.set_tooltip(Some(title.chars().take(120).collect::<String>()));
@@ -264,6 +389,20 @@ fn run() -> Result<(), Error> {
             _ => {}
         }
     });
+    app.remove_notification_icon();
+    if let Some(dir) = temp {
+        drop(app.settings.take());
+        drop(app);
+        drop(context);
+        let path = dir.keep();
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&path).is_ok() || !path.exists() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        return Err(format!("Temporary profile could not be removed: {}", path.display()).into());
+    }
     if let Some(change) = app.change.take() {
         // A different profile may belong to another account. Do not carry its predecessor's URL over.
         let base = app.base.clone();
@@ -317,10 +456,14 @@ fn browser_args(state: &State) -> String {
     if state.performance {
         args = format!("{args} {PERFORMANCE_ARGS}");
     }
+    if state.cache > 0 {
+        args.push_str(&format!(" --disk-cache-size={}", state.cache * 1048576));
+    }
     args
 }
 
 struct App {
+    desktop: desktop::Desktop,
     window: Window,
     webview: WebView,
     settings: Option<(WebView, Window)>,
@@ -341,6 +484,7 @@ struct App {
     /// Set while the mini player is showing.
     full: Option<Placement>,
     mini_position: Option<PhysicalPosition<i32>>,
+    mini_size: LogicalSize<f64>,
 }
 
 impl App {
@@ -348,10 +492,16 @@ impl App {
     fn run(&mut self, command: Command, target: &EventLoopWindowTarget<UserEvent>) -> bool {
         match command {
             Command::PageLoaded => {
+                self.push_audio();
+                self.push_eco();
                 self.tell_page(if self.full.is_some() { "mini:on" } else { "mini:off" });
                 self.tell_audio_only();
             }
-            Command::SettingsLoaded => self.update_settings(),
+            Command::SettingsLoaded => {
+                self.read_startup();
+                self.update_settings();
+                self.desktop_settings();
+            }
             Command::Show => self.show(),
             Command::Settings => {
                 self.show();
@@ -361,6 +511,9 @@ impl App {
                 self.show();
                 if self.full.is_some() { self.leave_mini() } else { self.enter_mini() }
             }
+            Command::Widget => {
+                self.toggle_widget();
+            }
             Command::Close => {
                 // Without a tray icon there would be no way back.
                 if !self.state.close_to_tray || self.tray.is_none() {
@@ -369,6 +522,7 @@ impl App {
                 }
                 self.settings = None;
                 self.in_tray = true;
+                self.sleep_deadline();
                 self.window.set_visible(false);
                 self.update_away();
                 let _ = self.save();
@@ -380,12 +534,15 @@ impl App {
             Command::Restart => {
                 let _ = self.save();
                 let url = self.webview.url().unwrap_or_default();
-                match restart(&url) {
+                match restart(if self.desktop.private { "--private" } else { &url }) {
                     Ok(_) => return true,
                     Err(error) => show_error(&format!("The app could not restart.\n\n{error}")),
                 }
             }
             Command::ChooseProfile | Command::DefaultProfile => {
+                if self.desktop.private {
+                    return false;
+                }
                 let Some((_, settings)) = &self.settings else {
                     return false;
                 };
@@ -436,7 +593,11 @@ impl App {
                 self.state.ad_blocker = on;
                 self.options_changed();
             }
-            Command::Page(message) => self.tell_page(message),
+            Command::Page(message) => {
+                self.wake();
+                self.sleep_deadline();
+                self.tell_page(message);
+            }
         }
         false
     }
@@ -509,6 +670,7 @@ impl App {
 
     fn show(&mut self) {
         self.in_tray = false;
+        self.sleep_deadline();
         self.window.set_visible(true);
         if self.window.is_minimized() {
             self.window.set_minimized(false);
@@ -524,6 +686,7 @@ impl App {
             return;
         }
         self.away = away;
+        self.sleep_deadline();
         let _ = self.webview.set_visible(!away || !self.state.auto_performance);
         let low = away && self.state.auto_performance;
         let _ = self.webview.set_memory_usage_level(if low {
@@ -556,14 +719,15 @@ impl App {
                     + from_edge(screen.size().height as f64, MINI_SIZE.height, MINI_MARGIN.1),
             ))
         });
-        window.set_min_inner_size(None::<LogicalSize<f64>>);
+        window.set_min_inner_size(Some(LogicalSize::new(340., 110.)));
         window.set_decorations(false);
         window.set_resizable(false);
         window.set_always_on_top(true);
-        window.set_inner_size(MINI_SIZE);
+        window.set_inner_size(self.mini_size);
         if let Some(position) = position {
             window.set_outer_position(position);
         }
+        self.window_style();
         self.tell_page("mini:on");
     }
 
@@ -571,6 +735,9 @@ impl App {
         let Some(full) = self.full.take() else { return };
         let window = &self.window;
         self.mini_position = window.outer_position().ok();
+        if !window.is_maximized() && !window.is_minimized() {
+            self.mini_size = window.inner_size().to_logical(window.scale_factor());
+        }
         window.set_always_on_top(false);
         window.set_resizable(true);
         window.set_decorations(true);
@@ -582,6 +749,7 @@ impl App {
         if full.maximized {
             window.set_maximized(true);
         }
+        self.window_style();
         self.tell_page("mini:off");
     }
 
@@ -628,6 +796,7 @@ fn build_main_webview(
         .replace("AUDIO_ONLY_AT_LAUNCH", &state.audio_only.to_string())
         .replace("MAX_MEMORY_SAVING_AT_LAUNCH", &state.max_memory_saving.to_string());
     WebViewBuilder::new_with_web_context(context)
+        .with_initialization_script(include_str!("playback.js"))
         .with_background_color(BACKGROUND)
         .with_browser_extensions_enabled(true)
         .with_additional_browser_args(browser_args(state))
@@ -636,10 +805,12 @@ fn build_main_webview(
         .with_hotkeys_zoom(true)
         .with_initialization_script(page_script)
         .with_ipc_handler(move |request| {
-            if request.uri().host() == Some("music.youtube.com")
-                && let Some(command) = Command::from_page(request.body())
-            {
-                let _ = messages.send_event(UserEvent::Command(command));
+            if request.uri().host() == Some("music.youtube.com") && request.body().len() < 16384 {
+                if let Some(command) = Command::from_page(request.body()) {
+                    let _ = messages.send_event(UserEvent::Command(command));
+                } else if let Ok(v) = serde_json::from_str(request.body()) {
+                    let _ = messages.send_event(UserEvent::Report(v));
+                }
             }
         })
         .with_document_title_changed_handler(move |title| {
@@ -711,12 +882,13 @@ fn settings_window(
         .with_position(PhysicalPosition::new(position.x.max(0) + 40, position.y.max(0) + 40))
         .with_theme(Some(Theme::Dark))
         .with_background_color(BACKGROUND)
-        .with_inner_size(LogicalSize::new(420.0, 760.0))
+        .with_inner_size(LogicalSize::new(600.0, 760.0))
         .with_min_inner_size(LogicalSize::new(340.0, 300.0))
         .with_owner_window(parent.hwnd() as _)
         .build(target)?;
     let origin = format!("chrome-extension://{theme_id}/");
     let page = format!("{origin}popup.html");
+    let settings_host = theme_id.to_owned();
     let (messages, links) = (proxy.clone(), proxy.clone());
     let webview = WebViewBuilder::new()
         .with_environment(main.environment())
@@ -727,7 +899,13 @@ fn settings_window(
         // This view can only show the bundled page, so its messages can be trusted.
         .with_navigation_handler(move |url| url.starts_with(&origin))
         .with_ipc_handler(move |request| {
-            if let Some(command) = Command::from_settings(request.body()) {
+            if request.uri().host() != Some(settings_host.as_str()) || request.body().len() > 220000
+            {
+                return;
+            }
+            if let Ok(v) = serde_json::from_str(request.body()) {
+                let _ = messages.send_event(UserEvent::Manage(v));
+            } else if let Some(command) = Command::from_settings(request.body()) {
                 let _ = messages.send_event(UserEvent::Command(command));
             }
         })

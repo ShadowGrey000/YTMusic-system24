@@ -66,7 +66,7 @@ jobs:
           ## Windows app
           [Download the Windows x64 ZIP]($base/releases/download/$tag/$app). Extract it and run **ytmusic-system24.exe**. The theme is built in. Requires Microsoft Edge WebView2.
 
-          The app is written in **Rust** and uses **Microsoft Edge WebView2**. Open **[theme] → Cookies and settings** to change the default folder, \`%LOCALAPPDATA%\YTMusic-system24\`.
+          The app is written in **Rust** and uses **Microsoft Edge WebView2**. Open **[Settings] → Profiles → Cookies and settings** to change the default folder, \`%LOCALAPPDATA%\YTMusic-system24\`.
 
           Earlier tests with Maximum memory saving measured about **223 MB** during playback and **302 MB** after a minute of playback and browsing, including WebView2. Results vary. [Measurements and profile details]($base/blob/$tag/README.md#performance-measurements).
 

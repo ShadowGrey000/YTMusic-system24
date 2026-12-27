@@ -6,15 +6,19 @@ Only the latest release on the `main` branch is actively maintained.
 
 | Version | Supported |
 | ------- | --------- |
-| 2.3.x   | Yes       |
-| < 2.3.0 | No        |
+| 2.5.x   | Yes       |
+| < 2.5.0 | No        |
 
 ## Windows app
 
 The experimental app in [`app/`](app/) shows `music.youtube.com` and Google's sign-in pages in Microsoft Edge WebView2. Other links open in the default browser.
 
-- **Data:** the default profile is in `%LOCALAPPDATA%\YTMusic-system24`. A custom folder stores the WebView2 profile and app preferences. The path pointer and bundled extensions stay in AppData. Treat all profile copies as private because they may contain active sessions. WebView2 connects to YouTube Music and Google using its own profile, separate from your browser.
-- **Messages:** the YouTube Music page can only ask the app for a few actions, such as opening the settings or the mini player. It can also signal changes to Performance mode. Only the settings window can request the native profile picker, switch to the default folder or restart the app. A folder change also requires local confirmation.
+- **Profile data** lives under `%LOCALAPPDATA%\YTMusic-system24` by default. A custom location can hold a copy of the active sign-in and preferences. Named profiles use separate browser folders. Portable mode uses `YTMusic-data` beside the executable. Keep every folder private. Windows can bind cookies to the current user or PC.
+- **Private sessions** use a new temporary profile. Normal exit attempts to delete it. A crash or forced termination can leave files in `%TEMP%\YTMusic-private-*`. Private sessions still connect to Google and YouTube. Windows and the service can record activity.
+- **App permissions** are split between the music page and the bundled settings page. The player can report playback state, title, device choices, track metadata and a resume link. Only the settings page can request profile changes, data cleanup, startup registration or installation of an update. A local lyrics file is passed into the music page when loaded. Theme imports keep only recognized appearance fields.
+- **Optional integrations** include track notifications, Discord Rich Presence via local IPC, and Windows startup via the current user's `Run` key. Discord receives the song and artist while sharing is on. The cover art setting also sends a thumbnail URL from YouTube or Google image hosts, with query strings and fragments removed. Song progress shares estimated start and end times. The optional **Listen Along** button shares a link to the current song. You can disable progress and cover art independently, and privacy filters keep matching songs off Discord. The Discord field accepts a public application ID. Never enter an account token.
+- **Automatic lyrics** are off by default. When enabled outside a private session, the app sends the song title, artist, album and duration to `lrclib.net` over HTTPS. Responses are capped at 256 KB and used only as timed text.
+- **App updates** contact the project's GitHub Releases endpoint only on request or if automatic installs are enabled. The updater checks the release SHA-256 digest, expected ZIP contents and EXE product version before replacing the executable. The digest and ZIP come from GitHub and share the same trust boundary. Keep the installation folder private.
 - **Ad blocker:** a second bundled extension with only the `declarativeNetRequest` permission. It runs only on `music.youtube.com` and is not part of the browser extension.
 
 ## Browser extension
