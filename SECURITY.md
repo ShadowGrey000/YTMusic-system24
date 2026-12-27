@@ -6,8 +6,8 @@ Only the latest release on the `main` branch is actively maintained.
 
 | Version | Supported |
 | ------- | --------- |
-| 2.2.x   | Yes       |
-| < 2.2.0 | No        |
+| 2.3.x   | Yes       |
+| < 2.3.0 | No        |
 
 ## Security Model and Boundaries
 
@@ -19,6 +19,14 @@ Only the latest release on the `main` branch is actively maintained.
 - **Safe DOM handling:** Scripts do not use `eval`, `new Function`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or `document.write`. External links in the popup set `rel="noopener noreferrer"`.
 - **Message validation:** Runtime messages in `extension/media.js` validate the message payload and verify `sender.id` matches the extension's own `chrome.runtime.id`.
 - **Automated checks:** Run `node scripts/verify.mjs` from the repository root to verify manifest boundaries, static security invariants, offline CSS self-containment, preference normalization, and runtime behavior.
+
+## Windows app
+
+The experimental app in [`app/`](app/) shows `music.youtube.com` and Google's sign-in pages in Microsoft Edge WebView2. Other links open in the default browser.
+
+- **Data:** the sign-in, cookies and settings stay in `%LOCALAPPDATA%\YTMusic-system24`. The app itself sends nothing anywhere.
+- **Messages:** the YouTube Music page can only ask the app for a few actions, such as opening the settings or the mini player. It cannot change the app's options or restart it.
+- **Ad blocker:** a second bundled extension with only the `declarativeNetRequest` permission. It runs only on `music.youtube.com` and is not part of the browser extension.
 
 ## Reporting a Vulnerability
 

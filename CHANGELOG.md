@@ -2,6 +2,11 @@
 
 All notable changes to **YT Music // system24** are documented in this file.
 
+## 2.3.0
+
+- Added an experimental **Windows app** in [`app/`](app/): YouTube Music in its own small window with this theme built in, a mini player, close to tray, performance and memory saving modes, audio only, and an ad blocker. It has to be built from source for now; see the README.
+- Fixed the **Media only** button and the automatic opening of the player page after the window has been narrow. YouTube Music then keeps a second, hidden player bar, and the extension could pick that one.
+
 ## 2.2.3
 
 - Fixed the freeze on the first mouse movement with the HUD cursor, which also happened each time **Pause when not in focus** paused or resumed. The arrow is now a native cursor image, so it no longer lags when the page is busy. It no longer changes size on hover and click; the trail, sparks, ripples and hover frame are unchanged.

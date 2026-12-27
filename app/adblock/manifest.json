@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "YT Music // system24 ad blocker",
+  "version": "0.1.0",
+  "description": "Built into the YT Music // system24 app.",
+  "permissions": ["declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "ads", "enabled": true, "path": "rules.json" }]
+  },
+  "content_scripts": [{
+    "matches": ["https://music.youtube.com/*"],
+    "css": ["block.css"],
+    "js": ["block.js"],
+    "run_at": "document_start",
+    "world": "MAIN"
+  }]
+}

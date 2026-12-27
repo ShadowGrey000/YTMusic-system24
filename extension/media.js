@@ -74,10 +74,16 @@
     return Boolean(node && typeof node.closest === "function" && node.closest(UI_SELECTOR));
   }
 
+  // A narrow window adds a second player bar inside the player page. YouTube Music keeps
+  // both afterwards and hides one, so use the bar that is showing.
+  function playerBar() {
+    const bars = [...document.querySelectorAll("ytmusic-player-bar")];
+    return bars.find(bar => bar.getClientRects().length > 0) || bars.at(-1);
+  }
+
   function isUiHoveredOrFocused() {
     if (isInsideUi(document.activeElement)) return true;
-    for (const selector of ["#m24-media-actions", "ytmusic-player-bar", "ytmusic-av-toggle"]) {
-      const el = document.querySelector(selector);
+    for (const el of [document.querySelector("#m24-media-actions"), playerBar(), document.querySelector("ytmusic-av-toggle")]) {
       if (el && typeof el.matches === "function" && el.matches(":hover")) return true;
     }
     return false;
@@ -135,7 +141,7 @@
     if (value) {
       const page = document.querySelector("ytmusic-player-page");
       if (page && getComputedStyle(page).visibility === "hidden") {
-        document.querySelector("ytmusic-player-bar .toggle-player-page-button")?.click();
+        playerBar()?.querySelector(".toggle-player-page-button")?.click();
       }
     }
     clearHideTimer();
@@ -229,8 +235,9 @@
   }
 
   function mount() {
-    const middle = document.querySelector("ytmusic-player-bar .middle-controls-buttons");
-    const right = document.querySelector("ytmusic-player-bar .right-controls-buttons");
+    const bar = playerBar();
+    const middle = bar?.querySelector(".middle-controls-buttons");
+    const right = bar?.querySelector(".right-controls-buttons");
     const controls = isVisibleContainer(middle) ? middle : (isVisibleContainer(right) ? right : middle);
     if (!controls) return;
     if (!button) {

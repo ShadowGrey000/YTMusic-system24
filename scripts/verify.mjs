@@ -385,6 +385,22 @@ let mediaStorageSaved = null;
 const menuAnchor = { nextElementSibling: null, insertAdjacentElement(where, button) { assert.equal(where, 'afterend'); this.nextElementSibling = button; mountedButton = button; } };
 const mediaControls = { querySelector: () => menuAnchor, append: () => { throw Error('button should be anchored next to the menu'); } };
 const rightControls = { querySelector: () => null, append: btn => { btn.parentElement = rightControls; mountedButton = btn; } };
+const fakeBar = (rendered, parts) => ({
+  getClientRects: () => rendered() ? [{}] : [],
+  matches: () => false,
+  querySelector: selector => parts[selector] ?? null
+});
+// YouTube Music's narrow layout leaves a second bar, which comes first in the page.
+let secondBarVisible = false;
+const secondControls = { querySelector: () => null, append: btn => { btn.parentElement = secondControls; mountedButton = btn; } };
+const playerBars = [
+  fakeBar(() => secondBarVisible, { '.middle-controls-buttons': secondControls }),
+  fakeBar(() => !secondBarVisible, {
+    '.middle-controls-buttons': mediaControls,
+    '.right-controls-buttons': rightControls,
+    '.toggle-player-page-button': { click: () => { expandCount++; } }
+  })
+];
 const mockBody = {
   append: el => { el.parentElement = mockBody; if (!bodyChildren.includes(el)) bodyChildren.push(el); }
 };
@@ -398,12 +414,10 @@ const mediaContext = vm.createContext({
       addEventListener: (type, fn) => { rootHandlers[type] = fn; }
     },
     querySelector: selector => {
-      if (selector.includes('.middle-controls-buttons')) return mediaControls;
-      if (selector.includes('.right-controls-buttons')) return rightControls;
       if (selector === 'ytmusic-player-page') return {};
-      if (selector.includes('.toggle-player-page-button')) return { click: () => { expandCount++; } };
       return selector.includes('video') && mediaAvailable ? { currentSrc: 'fixture-video' } : null;
     },
+    querySelectorAll: selector => selector === 'ytmusic-player-bar' ? playerBars : [],
     createElement: () => ({
       children: [],
       attrs: {},
@@ -467,6 +481,12 @@ middleVisible = false;
 winHandlers.resize();
 assert.equal(mountedButton.parentElement, rightControls, 'player-bar button falls back to visible right controls on narrow/zoomed layout');
 assert.equal(bodyChildren[0].id, 'm24-media-actions', 'floating media actions remain mounted across zoom/resize');
+secondBarVisible = true;
+winHandlers.resize();
+assert.equal(mountedButton.parentElement, secondControls, 'media button follows the narrow layout to its own player bar');
+secondBarVisible = false;
+winHandlers.resize();
+assert.equal(mountedButton.parentElement, rightControls, 'media button leaves the hidden player bar');
 const resizeBeforeFill = resizeCount;
 floatingFill.click({ stopPropagation() {} });
 assert.equal(mediaAttrs.has('data-m24-media-fill'), true, 'floating Fill window button enables full-window media fill');

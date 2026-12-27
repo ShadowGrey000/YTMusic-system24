@@ -38,25 +38,25 @@ An illuminated grid, moving light beams, bracketed panels and a cursor with a li
 
 ### One-command installation
 
-This downloads v2.2.3, checks its SHA-256 hash and extracts it into `YTMusic-system24-v2.2.3` in your home folder. It stops if that folder already exists.
+This downloads v2.3.0, checks its SHA-256 hash and extracts it into `YTMusic-system24-v2.3.0` in your home folder. It stops if that folder already exists.
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-v2.2.3"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.2.3/YTMusic-system24-v2.2.3.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "ad93ec7573467b782f810314c892685ed872109108d1773a36e6680fb4b65af6") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
+& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-v2.3.0"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.0/YTMusic-system24-v2.3.0.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "9e61c8c36a51626a825816a6a6411d82aef8a6aec2b8b9389443f4fd246da6f6") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
 ```
 
 **macOS or Linux**
 
 ```sh
-(set -e; d="$HOME/YTMusic-system24-v2.2.3"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.2.3/YTMusic-system24-v2.2.3.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^ad93ec7573467b782f810314c892685ed872109108d1773a36e6680fb4b65af6 " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
+(set -e; d="$HOME/YTMusic-system24-v2.3.0"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.0/YTMusic-system24-v2.3.0.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^9e61c8c36a51626a825816a6a6411d82aef8a6aec2b8b9389443f4fd246da6f6 " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
 ```
 
 Continue with step 2 below. Keep the extension folder in place after loading it.
 
 ### Manual download and browser setup
 
-1. Download `YTMusic-system24-v2.2.3.zip` from the [latest release](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/latest) and extract it to a folder you will keep. The browser loads the extension from that folder.
+1. Download `YTMusic-system24-v2.3.0.zip` from the [latest release](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/latest) and extract it to a folder you will keep. The browser loads the extension from that folder.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder that contains `manifest.json`.
 4. Refresh your YouTube Music tab.
@@ -79,6 +79,30 @@ If your computer struggles with the effects, turn on **Save resources**. To keep
 
 Updating keeps the Classic style until you switch. After editing extension files locally, repeat steps 2 and 3.
 
+## Windows app (experimental)
+
+[`app/`](app/) is a small Rust program that opens YouTube Music in its own window with this theme built in. It uses the Microsoft Edge WebView2 Runtime that comes with Windows 11, so the program itself is under 1 MB. There is no download yet. To build it, install [Rust](https://rustup.rs/) with the Visual Studio C++ build tools, then:
+
+```
+cd app
+cargo build --release
+```
+
+This creates `app/target/release/ytmusic-system24.exe`. The app keeps its own sign-in and settings in `%LOCALAPPDATA%\YTMusic-system24`, separate from your browser.
+
+![The Windows app on the YouTube Music home page, with the mini and theme buttons in the top bar](docs/app.webp)
+
+![The mini player with cover, title, controls and progress line](docs/app-mini.webp)
+
+- **Settings:** click **[theme]** in the top bar or press `Ctrl+,`. It has the app's options and every theme setting.
+- **Mini player:** click **[mini]** or press `Ctrl+M` for a small window that stays on top. Drag it anywhere.
+- **Close to tray:** closing the window keeps the music playing. Right-click the tray icon for playback controls and **Quit**. You can turn this off.
+- **Performance mode:** stops the moving effects and, after a restart, uses less memory.
+- **Auto performance mode:** while the app is minimized or in the tray, it stops drawing and frees memory.
+- **Maximum memory saving:** also turns the GPU and YouTube Music's background worker off, merges helper processes, and frees unused memory every 2 minutes. This saves about 150 MB in total. Scrolling and video are less smooth, and offline downloads and notifications do not work.
+- **Audio only:** shows the cover instead of music videos. The player still needs some video, so the app leaves it only the smallest one.
+- **Block ads:** removes ads from YouTube Music in the app. This is only in the app, not in the browser extension. It may break YouTube's terms and can stop working when YouTube changes.
+
 ## Features and controls
 
 Click the extension's toolbar icon to adjust settings on the fly (preferences save locally and apply immediately to all open YouTube Music tabs without refreshing):
@@ -97,10 +121,11 @@ Album artwork, music videos, and YouTube Music's playback controls remain native
 ## Repository layout
 
 - [`extension/`](extension/) contains the unpacked browser extension (`manifest.json`, theme stylesheet, content scripts, and settings popup).
-- [`docs/`](docs/) contains redacted previews of the Home view and Player/Queue view in both styles, and the extension settings popup.
+- [`app/`](app/) contains the source of the Windows app.
+- [`docs/`](docs/) contains redacted previews of the Home view and Player/Queue view in both styles, the extension settings popup, and the Windows app.
 - [`scripts/`](scripts/) contains the local verification and security check script.
-- [`CHANGELOG.md`](CHANGELOG.md) records the version history (`1.0.1` – `2.2.3`).
-- [`SECURITY.md`](SECURITY.md) documents the extension's security boundaries and vulnerability reporting process.
+- [`CHANGELOG.md`](CHANGELOG.md) records the version history (`1.0.1` – `2.3.0`).
+- [`SECURITY.md`](SECURITY.md) documents the security boundaries of the extension and the app and vulnerability reporting process.
 - [`LICENSE`](LICENSE) contains the personal use terms.
 
 ## Scope and privacy
