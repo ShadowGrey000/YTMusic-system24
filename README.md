@@ -1,8 +1,8 @@
 # YT Music // system24
 
-A Windows app for YouTube Music with an always-on-top mini player, tray controls and the system24 theme built in. You can also use the theme in Chrome or Edge with the separate browser extension.
+A Windows app written in Rust for YouTube Music with an always-on-top mini player, tray controls and the system24 theme built in. You can also use the theme in Chrome or Edge with the separate browser extension.
 
-**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24/releases/tag/v2.3.1)
+**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-App-Windows-x64-v2.4.0.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-Extension-v2.4.0.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24/releases/tag/v2.4.0)
 
 ![YT Music on Windows with the mini player and theme shortcuts in the top bar](docs/app.webp)
 
@@ -10,25 +10,28 @@ A Windows app for YouTube Music with an always-on-top mini player, tray controls
 
 ## Windows app
 
-The experimental Windows app opens YouTube Music in its own window using Microsoft Edge WebView2. It keeps its own sign-in and preferences. **You only need the app ZIP.**
+The experimental Windows app is written in **Rust**. It uses **Microsoft Edge WebView2** to display YouTube Music in its own window. It keeps its own sign-in and preferences. **You only need the app ZIP.**
 
 ### One-command download
 
-Paste this into Windows PowerShell or PowerShell 7.
+Paste this into Windows PowerShell or PowerShell 7. Choose **1** for the Windows x64 app, **2** for the Chrome/Edge extension, **3** for both or **0** to cancel.
 
 ```powershell
 irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1 | iex
 ```
 
-The [downloader](install.ps1) fetches the latest Windows x64 ZIP, checks its SHA-256 digest against GitHub and extracts the app into `$HOME\Downloads\YTMusic-system24-<version>`. Open **`ytmusic-system24.exe`** there to start the app. The command leaves existing folders untouched and does not launch the app.
+The [downloader](install.ps1) checks each ZIP against its GitHub SHA-256 digest and checks the extracted version. It skips existing folders and prints the paths without launching anything.
+
+- **App** — Open `ytmusic-system24.exe` in `$HOME\Downloads\YTMusic-system24-<version>`.
+- **Extension** — Use **Load unpacked** with `$HOME\Downloads\YTMusic-system24-Extension-<version>`. See [browser setup](#browser-extension).
 
 ### Manual download
 
-1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip) and choose **Extract All**.
+1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-App-Windows-x64-v2.4.0.zip) and choose **Extract All**.
 2. Open the extracted folder and run **`ytmusic-system24.exe`**. Sign in to YouTube Music if you want to use your library.
 3. Click **[theme]** or press **Ctrl+,** to open app and theme settings. Choose **HUD** and the **Cyan** accent for the animated look, or keep **Classic** for flat panels.
 
-To verify the ZIP, run `Get-FileHash .\YTMusic-system24-App-Windows-x64-v2.3.1.zip` in PowerShell from the download folder. Compare the result with the matching `.zip.sha256` file on the release page before running the EXE.
+To verify the ZIP, run `Get-FileHash .\YTMusic-system24-App-Windows-x64-v2.4.0.zip` in PowerShell from the download folder. Compare the result with the matching `.zip.sha256` file on the release page before running the EXE.
 
 ### Mini player and tray
 
@@ -48,17 +51,47 @@ Press **Ctrl+M** or click **[mini]** to switch to the mini player. Drag it into 
 | Audio only | Shows cover art starting with the next song. The player still requests the smallest available video stream. |
 | Block ads | Enabled by default in the app. Restart after changing it. It may conflict with YouTube’s terms or stop working when the site changes. |
 
+### Performance measurements
+
+Earlier Windows tests measured the app and its WebView2 processes together with **Maximum memory saving** enabled. These figures compare two builds using the same settings.
+
+| Workload | Before memory optimizations | After | Savings |
+| --- | ---: | ---: | ---: |
+| Playing a song before browsing | 285 MB | 223 MB | 62 MB (22%) |
+| After a minute of playback and browsing | 385 MB | 302 MB | 83 MB (22%) |
+
+These are approximate private memory measurements from a separate test profile. Individual runs varied by about 25 MB. They predate v2.4.0. Your results depend on account state, browsing, video playback and WebView2 version. The EXE size excludes the shared WebView2 Runtime.
+
+### Cookies and settings
+
+Press **Win+R**, paste `%LOCALAPPDATA%\YTMusic-system24` and press **Enter** to open the default folder. This is normally `C:\Users\<username>\AppData\Local\YTMusic-system24`.
+
+| Location | Contents |
+| --- | --- |
+| `browser\` in the active folder | WebView2 profile, sign-in cookies, theme preferences and cache |
+| `state.txt` in the active folder | App options and window size |
+| `profile.txt` in the default folder | Active custom path, present only when a custom profile is selected |
+| `extension\` and `adblock\` in the default folder | Bundled files kept at stable paths to preserve extension IDs |
+
+Open **[theme] → Cookies and settings** or press **Ctrl+,** and scroll to **Cookies and settings**. The current path appears above **Choose folder**.
+
+1. Choose a private, writable local folder with enough space for the profile. For example, choosing `D:\Music` creates `D:\Music\YTMusic-system24`.
+2. Check the destination and confirm the restart. The app waits for WebView2 to close, then copies the profile and settings. The original remains as a backup.
+3. Choose **Use default** to reopen the original AppData profile, or select a previously created profile to switch back. Changes stay separate. Switching never merges profiles.
+
+Keep both folders private. Avoid shared or cloud-synced locations. Sign-in may need to be renewed, particularly on a different PC or Windows account. If the custom drive is unavailable, you can quit and reconnect it or switch to the default profile.
+
 ### Update or remove the app
 
-Choose **Quit** from the tray before replacing the EXE with a newer copy. Your WebView2 profile, cookies and settings stay in `%LOCALAPPDATA%\YTMusic-system24`.
+Choose **Quit** from the tray before replacing the EXE. The new copy uses your selected profile automatically.
 
-To uninstall, quit and delete the EXE. Delete that local data folder only if you also want to remove the app’s sign-in and preferences. The browser extension has separate settings.
+To uninstall, quit and delete the EXE. To also erase sign-in data and preferences, first note the active path in settings, then remove only the app’s own profile folders, including any backups and the default folder. The browser extension has separate settings.
 
 ## Browser extension
 
-Use this download if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
+Choose **2** in the [PowerShell downloader](#one-command-download) or download the ZIP below if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
 
-1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) and extract it to a folder you will keep.
+1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-Extension-v2.4.0.zip) and extract it to a folder you will keep.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder containing `manifest.json`. From a source checkout, select [`extension/`](extension/) instead.
 4. Refresh YouTube Music. Click the extension’s toolbar icon to change settings across open YouTube Music tabs.
@@ -66,18 +99,18 @@ Use this download if you listen in a Chrome or Edge tab. It includes the same th
 <details>
 <summary>Download and verify the extension from the command line</summary>
 
-This downloads v2.3.1, checks its SHA-256 hash and extracts it into `YTMusic-system24-Extension-v2.3.1` in your home folder. It stops if that folder already exists.
+This downloads v2.4.0, checks its SHA-256 hash and extracts it into `YTMusic-system24-Extension-v2.4.0` in your home folder. It stops if that folder already exists.
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-Extension-v2.3.1"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
+& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-Extension-v2.4.0"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-Extension-v2.4.0.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "19a38daff38d098dfb846c90974baaa6051d92214123dfc10707cafd182d214f") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
 ```
 
 **macOS or Linux**
 
 ```sh
-(set -e; d="$HOME/YTMusic-system24-Extension-v2.3.1"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
+(set -e; d="$HOME/YTMusic-system24-Extension-v2.4.0"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.4.0/YTMusic-system24-Extension-v2.4.0.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^19a38daff38d098dfb846c90974baaa6051d92214123dfc10707cafd182d214f " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
 ```
 
 Continue with step 2 above. Keep the extension folder in place after loading it.

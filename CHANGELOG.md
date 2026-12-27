@@ -2,6 +2,12 @@
 
 All notable changes to **YT Music // system24** are documented in this file.
 
+## 2.4.0
+
+- **Windows app** — Choose where to keep sign-in cookies and settings under **[theme] → Cookies and settings**. New locations receive a copy after WebView2 closes. Switch back to the original profile with **Use default**.
+- **Downloads** — One PowerShell command now offers the Windows app, Chrome/Edge extension or both. Each ZIP is verified separately.
+- **Browser extension** — Packaged separately as before. No new permissions or changes to theme behavior.
+
 ## 2.3.1
 
 - **Windows app** — Download the experimental x64 app as a ZIP and run it without installing Rust. The theme is included. The executable now reports the same version as the release.

@@ -58,12 +58,17 @@ jobs:
           grep -q '[^[:space:]]' notes.md
           cat >> notes.md <<EOF
 
+          ## One-command download
+          In PowerShell, choose **1** for the Windows app, **2** for the browser extension, **3** for both or **0** to cancel. The command verifies the latest release and extracts each selection into its own folder under Downloads.
+
+              irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+
           ## Windows app
           [Download the Windows x64 ZIP]($base/releases/download/$tag/$app). Extract it and run **ytmusic-system24.exe**. The theme is built in. Requires Microsoft Edge WebView2.
 
-          Or run this in PowerShell to download the latest Windows app and verify its checksum.
+          The app is written in **Rust** and uses **Microsoft Edge WebView2**. Open **[theme] → Cookies and settings** to change the default folder, \`%LOCALAPPDATA%\YTMusic-system24\`.
 
-              irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+          Earlier tests with Maximum memory saving measured about **223 MB** during playback and **302 MB** after a minute of playback and browsing, including WebView2. Results vary. [Measurements and profile details]($base/blob/$tag/README.md#performance-measurements).
 
           ![Windows app]($base/raw/$tag/docs/app.webp)
 

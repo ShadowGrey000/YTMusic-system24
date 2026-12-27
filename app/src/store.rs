@@ -77,9 +77,8 @@ impl State {
         Self::parse(&fs::read_to_string(data.join("state.txt")).unwrap_or_default())
     }
 
-    pub fn save(&self, data: &Path) {
-        // A failed write only means these choices are forgotten at the next launch.
-        let _ = fs::write(data.join("state.txt"), self.text());
+    pub fn save(&self, data: &Path) -> io::Result<()> {
+        fs::write(data.join("state.txt"), self.text())
     }
 
     fn text(&self) -> String {

@@ -16,7 +16,11 @@ addEventListener("DOMContentLoaded", () => {
     #app { margin-bottom: 18px; }
     #app small { display: block; color: #999; margin: -6px 40px 8px 0; line-height: 1.4; }
     #app .restart { display: block; width: 100%; margin: 8px 0; }
-    #app .restart[hidden] { display: none; }`);
+    #app .restart[hidden], #profile [hidden] { display: none; }
+    #profile { min-width: 0; margin-bottom: 18px; }
+    #profile output { display: block; overflow-wrap: anywhere; user-select: text; margin: 4px 0 10px; }
+    #profile small { display: block; color: #aaa; margin-top: 9px; line-height: 1.4; }
+    #profile button { margin-right: 6px; }`);
   document.head.append(style);
   for (const section of document.querySelectorAll("details")) section.open = true;
 
@@ -42,7 +46,7 @@ addEventListener("DOMContentLoaded", () => {
     inputs[key] = input;
   }
   option("auto", "Auto performance mode", "While minimized or in the tray: stops drawing and frees memory. Music keeps playing.");
-  option("max", "Maximum memory saving", "Turns the GPU and YouTube Music's background worker off, merges helper processes, and frees unused memory every 2 minutes. Saves about 150 MB. Scrolling and video may be less smooth, and offline downloads and notifications do not work. Also turns on performance mode. Changes after a restart.");
+  option("max", "Maximum memory saving", "Turns the GPU and YouTube Music's background worker off, merges helper processes, and frees unused memory every 2 minutes. Scrolling and video may be less smooth, and offline downloads and notifications do not work. Also turns on performance mode. Changes after a restart.");
   inputs.max.addEventListener("change", () => {
     const performance = document.getElementById("saver");
     if (inputs.max.checked && !performance.checked) performance.click();
@@ -62,7 +66,18 @@ addEventListener("DOMContentLoaded", () => {
   mini.addEventListener("click", () => send("mini"));
   app.append(restart, mini);
 
-  document.getElementById("settings").before(app);
+  const profile = make("fieldset");
+  profile.id = "profile";
+  const folder = make("output");
+  const choose = make("button", "Choose folder...");
+  const reset = make("button", "Use default");
+  choose.type = reset.type = "button";
+  reset.hidden = true;
+  choose.addEventListener("click", () => send("profile:choose"));
+  reset.addEventListener("click", () => send("profile:default"));
+  profile.append(make("legend", "Cookies and settings"), folder, choose, reset,
+    make("small", "Choose a private location for the YTMusic-system24 folder. A new profile copies your sign-in and settings. Existing profiles open separately. Switching restarts the app."));
+  document.getElementById("settings").before(app, profile);
   document.querySelector("label[for='hudPause']").after(
     Object.assign(make("small", "These three need the HUD style, with performance mode off."), { style: "display:block;color:#999;padding-left:14px" }));
 
@@ -75,6 +90,8 @@ addEventListener("DOMContentLoaded", () => {
   addEventListener("m24-app", event => {
     for (const [key, input] of Object.entries(inputs)) input.checked = event.detail[key];
     restart.hidden = !event.detail.restart;
+    folder.textContent = event.detail.folder;
+    reset.hidden = !event.detail.custom;
   });
   send("hello");
 });

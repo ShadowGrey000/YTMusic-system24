@@ -13,8 +13,8 @@ Only the latest release on the `main` branch is actively maintained.
 
 The experimental app in [`app/`](app/) shows `music.youtube.com` and Google's sign-in pages in Microsoft Edge WebView2. Other links open in the default browser.
 
-- **Data:** the sign-in, cookies and settings stay in `%LOCALAPPDATA%\YTMusic-system24`. WebView2 connects to YouTube Music and Google using its own profile, separate from your browser.
-- **Messages:** the YouTube Music page can only ask the app for a few actions, such as opening the settings or the mini player. It can also signal changes to Performance mode. Only the settings window can send restart and configuration commands.
+- **Data:** the default profile is in `%LOCALAPPDATA%\YTMusic-system24`. A custom folder stores the WebView2 profile and app preferences. The path pointer and bundled extensions stay in AppData. Treat all profile copies as private because they may contain active sessions. WebView2 connects to YouTube Music and Google using its own profile, separate from your browser.
+- **Messages:** the YouTube Music page can only ask the app for a few actions, such as opening the settings or the mini player. It can also signal changes to Performance mode. Only the settings window can request the native profile picker, switch to the default folder or restart the app. A folder change also requires local confirmation.
 - **Ad blocker:** a second bundled extension with only the `declarativeNetRequest` permission. It runs only on `music.youtube.com` and is not part of the browser extension.
 
 ## Browser extension

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod profile;
 mod store;
 mod tray;
 
@@ -10,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use store::State;
+use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
@@ -87,6 +89,8 @@ pub enum Command {
     Close,
     Quit,
     Restart,
+    ChooseProfile,
+    DefaultProfile,
     Performance(bool),
     AutoPerformance(bool),
     MaxMemorySaving(bool),
@@ -115,6 +119,8 @@ impl Command {
         Some(match message {
             "hello" => Self::SettingsLoaded,
             "restart" => Self::Restart,
+            "profile:choose" => Self::ChooseProfile,
+            "profile:default" => Self::DefaultProfile,
             "mini" => Self::Mini,
             "media" => Self::Page("media"),
             "set:auto:on" => Self::AutoPerformance(true),
@@ -150,12 +156,16 @@ fn run() -> Result<(), Error> {
         return Ok(());
     };
 
-    let data = store::data_dir()?;
-    let theme = store::unpack_theme(&data)?;
-    let ad_blocker = store::unpack_ad_blocker(&data)?;
+    let base = store::data_dir()?;
+    let Some(data) = profile::active(&base)? else {
+        return Ok(());
+    };
+    // Unpacked extension IDs depend on their paths. Keep these stable across profile copies.
+    let theme = store::unpack_theme(&base)?;
+    let ad_blocker = store::unpack_ad_blocker(&base)?;
     let state = State::load(&data);
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
         .with_title(TITLE)
@@ -190,6 +200,8 @@ fn run() -> Result<(), Error> {
         start: start.unwrap_or_else(|| HOME.into()),
         state,
         data,
+        base,
+        change: None,
         proxy,
         in_tray: false,
         away: false,
@@ -200,7 +212,7 @@ fn run() -> Result<(), Error> {
     let mut next_cleanup =
         app.launched_with.max_memory_saving.then(|| Instant::now() + CLEANUP_INTERVAL);
 
-    event_loop.run(move |event, target, control| {
+    event_loop.run_return(|event, target, control| {
         if next_cleanup.is_some_and(|time| Instant::now() >= time) {
             app.free_memory();
             next_cleanup = Some(Instant::now() + CLEANUP_INTERVAL);
@@ -251,7 +263,30 @@ fn run() -> Result<(), Error> {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.settings = None,
             _ => {}
         }
-    })
+    });
+    if let Some(change) = app.change.take() {
+        // A different profile may belong to another account. Do not carry its predecessor's URL over.
+        let base = app.base.clone();
+        let current = app.data.clone();
+        drop(app.settings.take());
+        drop(app);
+        drop(context);
+        if let Err(error) = change.apply(&base, &current) {
+            show_error(&format!(
+                "Could not change the profile folder. The original profile is still selected.\n\n{error}"
+            ));
+        }
+        restart(HOME)?;
+    }
+    Ok(())
+}
+
+fn restart(url: &str) -> std::io::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .args([RESTARTED, url])
+        .creation_flags(0x8)
+        .spawn()?;
+    Ok(())
 }
 
 /// Where the full window was before the mini player.
@@ -297,6 +332,8 @@ struct App {
     /// The options as they were when the browser engine started.
     launched_with: EngineOptions,
     data: PathBuf,
+    base: PathBuf,
+    change: Option<profile::Change>,
     proxy: Proxy,
     in_tray: bool,
     /// Minimized or in the tray.
@@ -327,31 +364,49 @@ impl App {
             Command::Close => {
                 // Without a tray icon there would be no way back.
                 if !self.state.close_to_tray || self.tray.is_none() {
-                    self.save();
+                    let _ = self.save();
                     return true;
                 }
                 self.settings = None;
                 self.in_tray = true;
                 self.window.set_visible(false);
                 self.update_away();
-                self.save();
+                let _ = self.save();
             }
             Command::Quit => {
-                self.save();
+                let _ = self.save();
                 return true;
             }
             Command::Restart => {
-                self.save();
+                let _ = self.save();
                 let url = self.webview.url().unwrap_or_default();
-                let started = std::env::current_exe().and_then(|exe| {
-                    std::process::Command::new(exe)
-                        .args([RESTARTED, &url])
-                        .creation_flags(0x8)
-                        .spawn()
-                });
-                match started {
+                match restart(&url) {
                     Ok(_) => return true,
                     Err(error) => show_error(&format!("The app could not restart.\n\n{error}")),
+                }
+            }
+            Command::ChooseProfile | Command::DefaultProfile => {
+                let Some((_, settings)) = &self.settings else {
+                    return false;
+                };
+                let owner = windows::Win32::Foundation::HWND(settings.hwnd() as _);
+                match profile::request(
+                    owner,
+                    &self.base,
+                    &self.data,
+                    command == Command::DefaultProfile,
+                    &self.webview,
+                ) {
+                    Ok(Some(change)) => {
+                        if let Err(e) = self.save() {
+                            show_error(&format!("Could not save your settings.\n\n{e}"));
+                            return false;
+                        }
+                        self.change = Some(change);
+                        return true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => show_error(&error.to_string()),
                 }
             }
             Command::Performance(on) => {
@@ -419,7 +474,7 @@ impl App {
     }
 
     fn options_changed(&self) {
-        self.state.save(&self.data);
+        let _ = self.state.save(&self.data);
         self.update_settings();
     }
 
@@ -433,9 +488,11 @@ impl App {
             audio_only,
             ..
         } = self.state;
+        let folder = self.data.display().to_string().escape_default().to_string();
+        let custom = self.base != self.data;
         let restart = engine_options(&self.state) != self.launched_with;
         let _ = webview.evaluate_script(&format!(
-            "dispatchEvent(new CustomEvent('m24-app',{{detail:{{auto:{auto_performance},max:{max_memory_saving},audio:{audio_only},tray:{close_to_tray},adblock:{ad_blocker},restart:{restart}}}}}))"
+            "dispatchEvent(new CustomEvent('m24-app',{{detail:{{folder:'{folder}',custom:{custom},auto:{auto_performance},max:{max_memory_saving},audio:{audio_only},tray:{close_to_tray},adblock:{ad_blocker},restart:{restart}}}}}))"
         ));
     }
 
@@ -528,7 +585,7 @@ impl App {
         self.tell_page("mini:off");
     }
 
-    fn save(&mut self) {
+    fn save(&mut self) -> std::io::Result<()> {
         let (size, maximized) = match &self.full {
             Some(full) => (full.size, full.maximized),
             None => (self.window.inner_size(), self.window.is_maximized()),
@@ -538,7 +595,7 @@ impl App {
             let size: LogicalSize<f64> = size.to_logical(self.window.scale_factor());
             (self.state.width, self.state.height) = (size.width, size.height);
         }
-        self.state.save(&self.data);
+        self.state.save(&self.data)
     }
 }
 
@@ -809,6 +866,11 @@ mod tests {
     fn the_page_cannot_use_the_settings_commands() {
         assert_eq!(Command::from_page("mini"), Some(Command::Mini));
         assert_eq!(Command::from_page("restart"), None);
+        for action in ["profile:choose", "profile:default"] {
+            assert_eq!(Command::from_page(action), None);
+            assert!(Command::from_settings(action).is_some());
+        }
+        assert_eq!(Command::from_settings("profile:choose:C:/other"), None);
         assert_eq!(Command::from_page("set:adblock:off"), None);
         assert_eq!(Command::from_settings("set:adblock:off"), Some(Command::AdBlocker(false)));
     }
