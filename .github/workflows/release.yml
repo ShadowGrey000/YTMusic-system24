@@ -61,6 +61,10 @@ jobs:
           ## Windows app
           [Download the Windows x64 ZIP]($base/releases/download/$tag/$app). Extract it and run **ytmusic-system24.exe**. The theme is built in. Requires Microsoft Edge WebView2.
 
+          Or run this in PowerShell to download the latest Windows app and verify its checksum.
+
+              irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+
           ![Windows app]($base/raw/$tag/docs/app.webp)
 
           ## Browser extension

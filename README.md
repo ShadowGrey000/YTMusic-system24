@@ -2,7 +2,7 @@
 
 A Windows app for YouTube Music with an always-on-top mini player, tray controls and the system24 theme built in. You can also use the theme in Chrome or Edge with the separate browser extension.
 
-**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/tag/v2.3.1)
+**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24/releases/tag/v2.3.1)
 
 ![YT Music on Windows with the mini player and theme shortcuts in the top bar](docs/app.webp)
 
@@ -12,9 +12,19 @@ A Windows app for YouTube Music with an always-on-top mini player, tray controls
 
 The experimental Windows app opens YouTube Music in its own window using Microsoft Edge WebView2. It keeps its own sign-in and preferences. **You only need the app ZIP.**
 
-### Get started
+### One-command download
 
-1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip) and choose **Extract All**.
+Paste this into Windows PowerShell or PowerShell 7.
+
+```powershell
+irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1 | iex
+```
+
+The [downloader](install.ps1) fetches the latest Windows x64 ZIP, checks its SHA-256 digest against GitHub and extracts the app into `$HOME\Downloads\YTMusic-system24-<version>`. Open **`ytmusic-system24.exe`** there to start the app. The command leaves existing folders untouched and does not launch the app.
+
+### Manual download
+
+1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-App-Windows-x64-v2.3.1.zip) and choose **Extract All**.
 2. Open the extracted folder and run **`ytmusic-system24.exe`**. Sign in to YouTube Music if you want to use your library.
 3. Click **[theme]** or press **Ctrl+,** to open app and theme settings. Choose **HUD** and the **Cyan** accent for the animated look, or keep **Classic** for flat panels.
 
@@ -48,7 +58,7 @@ To uninstall, quit and delete the EXE. Delete that local data folder only if you
 
 Use this download if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
 
-1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) and extract it to a folder you will keep.
+1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip) and extract it to a folder you will keep.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder containing `manifest.json`. From a source checkout, select [`extension/`](extension/) instead.
 4. Refresh YouTube Music. Click the extension’s toolbar icon to change settings across open YouTube Music tabs.
@@ -61,13 +71,13 @@ This downloads v2.3.1, checks its SHA-256 hash and extracts it into `YTMusic-sys
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-Extension-v2.3.1"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
+& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-Extension-v2.3.1"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
 ```
 
 **macOS or Linux**
 
 ```sh
-(set -e; d="$HOME/YTMusic-system24-Extension-v2.3.1"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
+(set -e; d="$HOME/YTMusic-system24-Extension-v2.3.1"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.3.1/YTMusic-system24-Extension-v2.3.1.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^3d384f554763b8a1a1467597e224ae9931cb0963bfd653cd12dd6bc7e66e706b " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
 ```
 
 Continue with step 2 above. Keep the extension folder in place after loading it.
@@ -125,7 +135,7 @@ An illuminated grid, moving light beams, bracketed panels and a cursor with a li
 
 ![YT Music // system24 Player and Queue — Before and After](docs/player-animation.webp)
 
-*(Want to drag the divider manually? Open the [interactive GitHub Swipe diff](https://github.com/ShadowGrey000/YTMusic-system24-Theme-For-Browser/commit/8269c759859df256d44145d72d88359c07b4e8b3) and click **Swipe**.)*
+*(Want to drag the divider manually? Open the [interactive GitHub Swipe diff](https://github.com/ShadowGrey000/YTMusic-system24/commit/8269c759859df256d44145d72d88359c07b4e8b3) and click **Swipe**.)*
 
 ### Settings
 
