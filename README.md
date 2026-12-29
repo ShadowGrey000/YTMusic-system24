@@ -120,37 +120,30 @@ To uninstall, turn off **Start in tray with Windows** if you enabled it, then qu
 
 ## Browser extension
 
-Choose **2** in the [PowerShell downloader](#one-command-download) or download the ZIP below if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
+Choose **Browser extension** in the [install command](#one-command) or download the ZIP below if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
 
 1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-Extension-v2.5.0.zip) and extract it to a folder you will keep.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder containing `manifest.json`. From a source checkout, select [`extension/`](extension/) instead.
 4. Refresh YouTube Music. Click the extension’s toolbar icon to change settings across open YouTube Music tabs.
 
-<details>
-<summary>Download and verify the extension from the command line</summary>
-
-This downloads v2.5.0, checks its SHA-256 hash and extracts it into `YTMusic-system24-Extension-v2.5.0` in your home folder. It stops if that folder already exists.
-
-**Windows PowerShell**
+To get only the extension with one command, without the question, on Windows:
 
 ```powershell
-& { $ErrorActionPreference="Stop"; $d="$HOME/YTMusic-system24-Extension-v2.5.0"; $z=[IO.Path]::GetTempFileName(); try { curl.exe -fLsS "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-Extension-v2.5.0.zip" -o $z; if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $z).Hash -ne "cc5a7584c73a389c6f5deed57a27b30dbbf064b7ddf58adf3722d181506f5ced") { throw "Download or checksum failed" }; New-Item -ItemType Directory -Path $d | Out-Null; tar.exe -xf $z -C $d; if ($LASTEXITCODE) { throw "Extraction failed" }; Invoke-Item -LiteralPath "$d" } finally { Remove-Item -LiteralPath $z } }
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1))) -Install extension
 ```
 
-**macOS or Linux**
+On macOS and Linux:
 
 ```sh
-(set -e; d="$HOME/YTMusic-system24-Extension-v2.5.0"; z=$(mktemp); trap 'rm -f "$z"' EXIT; curl -fsSL "https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-Extension-v2.5.0.zip" -o "$z"; (if command -v sha256sum >/dev/null; then sha256sum "$z"; else shasum -a 256 "$z"; fi) | grep -qi "^cc5a7584c73a389c6f5deed57a27b30dbbf064b7ddf58adf3722d181506f5ced " || { echo "Checksum failed" >&2; exit 1; }; mkdir "$d"; if command -v unzip >/dev/null; then unzip -q "$z" -d "$d"; else python3 -m zipfile -e "$z" "$d"; fi; echo "$d")
+curl -fsSL https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.sh | sh
 ```
 
-Continue with step 2 above. Keep the extension folder in place after loading it.
-
-</details>
+It goes into a `YTMusic-system24` folder in your home folder. Then continue with step 2 above.
 
 ### Update the extension
 
-1. Extract the new ZIP over your existing extension folder, replacing the old files. Keeping the same folder keeps your settings.
+1. Run the install command again, or extract the new ZIP over your existing extension folder, replacing the old files. Keeping the same folder keeps your settings.
 2. Click **Reload** on the extension card in `chrome://extensions` or `edge://extensions`.
 3. Refresh your YouTube Music tab.
 
