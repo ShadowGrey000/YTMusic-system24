@@ -19,18 +19,32 @@ The experimental Windows app is written in **Rust**. It uses **Microsoft Edge We
 
 The extras that use more memory, CPU or network are off until you turn them on. The [settings guide](docs/settings.md) explains each one, including how to set up Discord.
 
-### One-command download
+### One command
 
-Paste this into Windows PowerShell or PowerShell 7. Choose **1** for the Windows x64 app, **2** for the Chrome/Edge extension, **3** for both or **0** to cancel.
+Paste this into PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1 | iex
 ```
 
-The [downloader](install.ps1) checks each ZIP against its GitHub SHA-256 digest and checks the extracted version. It skips existing folders and prints the paths without launching anything.
+It asks if you want the Windows app, the Chrome/Edge extension or both. Move with the arrow keys, select with Space and install with Enter. Each ZIP is checked against its SHA-256 hash.
 
-- **App** — Open `ytmusic-system24.exe` in `$HOME\Downloads\YTMusic-system24-<version>`.
-- **Extension** — Use **Load unpacked** with `$HOME\Downloads\YTMusic-system24-Extension-<version>`. See [browser setup](#browser-extension).
+- **App** — Installed in `%LOCALAPPDATA%\Programs\YTMusic-system24`, with a Start menu entry. Your sign-in and settings are kept when you update or uninstall.
+- **Extension** — Goes into a `YTMusic-system24` folder in your home folder. Use **Load unpacked** with it. See [browser setup](#browser-extension).
+
+Run it again to update. Earlier versions of this command used versioned folders in `Downloads`. You can delete those after closing the app, unless you use [portable mode](docs/settings.md): its data is in the `YTMusic-data` folder next to that EXE.
+
+The extension alone, on macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.sh | sh
+```
+
+**Uninstall** on Windows:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1))) -Uninstall
+```
 
 ### Manual download
 

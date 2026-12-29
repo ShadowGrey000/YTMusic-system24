@@ -58,8 +58,8 @@ jobs:
           grep -q '[^[:space:]]' notes.md
           cat >> notes.md <<EOF
 
-          ## One-command download
-          In PowerShell, choose **1** for the Windows app, **2** for the browser extension, **3** for both or **0** to cancel. The command verifies the latest release and extracts each selection into its own folder under Downloads.
+          ## One command
+          In PowerShell, choose the Windows app, the browser extension or both. The command checks the latest release and installs it. Run it again to update.
 
               irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
 
