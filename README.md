@@ -40,11 +40,21 @@ The extension alone, on macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.sh | sh
 ```
 
-**Uninstall** on Windows:
+### Uninstall
+
+**Windows (PowerShell)** — Quit the app first. This removes the app and extension folder. Your app settings and sign-in stay in place.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.ps1))) -Uninstall
 ```
+
+**macOS and Linux (extension only)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ShadowGrey000/YTMusic-system24/main/install.sh | sh -s -- --uninstall
+```
+
+If you loaded the extension, click **Remove** on its card in `chrome://extensions` or `edge://extensions`.
 
 ### Manual download
 
