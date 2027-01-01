@@ -7,7 +7,7 @@ import urllib.request
 
 REPO = "ShadowGrey000/YTMusic-system24"
 ID = "ShadowGrey000.YTMusicSystem24"
-SCHEMA = "1.10.0"
+SCHEMA = "1.28.0"
 
 
 def manifest(kind, version, body):
