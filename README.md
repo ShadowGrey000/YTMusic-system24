@@ -264,7 +264,7 @@ YouTube Music's signed-out live component structure and panel markup were inspec
 
 ### Check the live site
 
-`node scripts/site-check.mjs` opens YouTube Music signed out in Chrome or Edge and checks that the buttons and data both versions use still exist. It needs Node 22 or newer. GitHub also runs it every Monday.
+`node scripts/site-check.mjs` opens YouTube Music signed out in Chrome or Edge and checks that the buttons and data both versions use still exist. It needs Node 22 or newer. Run it from a home connection, because Google asks GitHub’s servers for a CAPTCHA.
 
 See [release instructions](docs/releasing.md), [version history](CHANGELOG.md) and [security policy](SECURITY.md).
 

@@ -9,7 +9,7 @@ cargo build --manifest-path app/Cargo.toml --release --locked
 python scripts/package.py v2.4.0 "$env:TEMP/ytmusic-release"
 ```
 
-4. Update both download links, the release link, the extension commands and their SHA-256 digest in the README. Check that the release notes include the PowerShell chooser and that each menu option selects the right package. Test each ZIP separately. The app archive contains only `ytmusic-system24.exe`. The extension archive has `manifest.json` at its root.
+4. Update both download links and the release link in the README. Run `node scripts/site-check.mjs` to check that YouTube Music still has the parts the app uses. Check that the release notes include the install and uninstall commands and that each menu option selects the right package. Test each ZIP separately. The app archive contains only `ytmusic-system24.exe`. The extension archive has `manifest.json` at its root.
 5. Push the reviewed commit and wait for both checks. Push an annotated tag matching the version, prefixed with `v`. The release workflow builds the Windows app from the tag, verifies both packages and publishes the two ZIPs and their checksums.
 
 ## Stores
