@@ -36,6 +36,9 @@
     previous: () => player.press(".previous-button"),
     toggle: () => player.press("#play-pause-button"),
     next: () => player.press(".next-button"),
+    shuffle: () => player.press(".shuffle"),
+    repeat: () => player.press(".repeat"),
+    like: () => player.press("ytmusic-like-button-renderer .like button"),
     media: () => document.getElementById("m24-player-media")?.click()
   };
 
@@ -81,6 +84,25 @@
   }
   for (const name of ["loadedmetadata", "playing", "timeupdate"]) document.addEventListener(name, () => audioOnly && showCover(), true);
 
+  // Reports whether the current song is liked. The site keeps one element and changes its state.
+  let likeButton, liked = false;
+  function followLike() {
+    const next = likeButton?.getAttribute("like-status") === "LIKE";
+    if (next === liked) return;
+    liked = next;
+    send(JSON.stringify({ event: "liked", value: liked }));
+    drawMini();
+  }
+  const likeObserver = new MutationObserver(followLike);
+  function findLike() {
+    if (likeButton?.isConnected) return;
+    likeButton = document.querySelector("ytmusic-player-bar:not(#top-player-bar) ytmusic-like-button-renderer");
+    likeObserver.disconnect();
+    if (likeButton) likeObserver.observe(likeButton, { attributes: true, attributeFilter: ["like-status"] });
+    followLike();
+  }
+  for (const name of ["loadedmetadata", "playing", "timeupdate"]) document.addEventListener(name, findLike, true);
+
   // Buttons in the top bar.
   function barButton(text, title, message) {
     const button = document.createElement("button");
@@ -88,12 +110,15 @@
     button.textContent = text;
     button.title = title;
     button.style.cssText = `margin-right:12px;padding:6px 8px;border:1px solid #444;background:transparent;color:inherit;font:14px ${FONT};cursor:pointer`;
-    button.addEventListener("click", () => send(message));
+    button.addEventListener("click", typeof message === "function" ? message : () => send(message));
     return button;
   }
+  const lyricsButton = barButton("[lyrics]", "Show or hide the lyrics panel", () => dispatchEvent(new CustomEvent("m24-app", { detail: "lyrics" })));
+  lyricsButton.hidden = true;
   const buttons = document.createElement("div");
   buttons.style.cssText = "display:flex;flex:none";
   buttons.append(
+    lyricsButton,
     barButton("[mini]", "Mini player (Ctrl+M)", "mini"),
     barButton("[Settings]", "Settings (Ctrl+,)", "settings")
   );
@@ -125,6 +150,7 @@
     play: "M7 4v16l13-8z",
     pause: "M6 4h4v16H6zM14 4h4v16h-4z",
     next: "M16 5h2v14h-2zM5 5v14l10-7z",
+    like: "M12 20.5 4.2 12.7a5 5 0 0 1 7-7.1l.8.8.8-.8a5 5 0 0 1 7 7.1z",
     expand: "M5 5h7v2H7v5H5zM19 19h-7v-2h5v-5h2z",
     close: "M6 7.4 7.4 6 12 10.6 16.6 6 18 7.4 13.4 12 18 16.6 16.6 18 12 13.4 7.4 18 6 16.6 10.6 12z"
   };
@@ -164,6 +190,7 @@
     #m24-mini[data-layout="vertical"] .time { margin-left: 8px; }
     #m24-mini button { app-region: no-drag; padding: 4px; border: 1px solid transparent; background: none; color: inherit; cursor: pointer; line-height: 0; }
     #m24-mini button:hover, #m24-mini button:focus-visible { color: var(--m24-accent, #ff4545); border-color: currentColor; outline: none; }
+    #m24-mini [aria-pressed="true"] { color: var(--m24-accent, #ff4545); }
     #m24-mini svg { width: 20px; height: 20px; fill: currentColor; }
     #m24-mini .window { position: absolute; top: 5px; right: 5px; display: flex; }
     #m24-mini .window svg { width: 16px; height: 16px; }
@@ -215,6 +242,7 @@
     art.draggable = false;
     const title = box("title"), artist = box("artist"), time = box("time"), bar = document.createElement("i");
     const play = iconButton("play", "Play or pause", player.toggle);
+    const like = iconButton("like", "Like or unlike", player.like);
     const seek = box("seek", bar);
     seek.addEventListener("click", event => {
       const video = player.video();
@@ -222,11 +250,11 @@
     });
     const root = box("", art,
       box("text", title, artist, box("controls",
-        iconButton("previous", "Previous", player.previous), play, iconButton("next", "Next", player.next), time)),
+        iconButton("previous", "Previous", player.previous), play, iconButton("next", "Next", player.next), like, time)),
       box("window", iconButton("expand", "Back to the full window (Ctrl+M)", () => send("mini")), iconButton("close", "Close", () => send("close"))),
       seek);
     root.id = "m24-mini";
-    mini = { root, art, title, artist, time, bar, play };
+    mini = { root, art, title, artist, time, bar, play, like };
     applyMiniStyle();
   }
 
@@ -243,6 +271,7 @@
     if (mini.art.getAttribute("src") !== art) mini.art.setAttribute("src", art);
     mini.art.style.visibility = art ? "" : "hidden";
     mini.play.setIcon(video && !video.paused ? "pause" : "play");
+    mini.like.setAttribute("aria-pressed", String(liked));
     const known = video && Number.isFinite(video.duration) && video.duration > 0;
     setText(mini.time, known ? `${clock(video.currentTime)} / ${clock(video.duration)}` : "");
     mini.bar.style.width = known ? video.currentTime / video.duration * 100 + "%" : "0";
@@ -277,6 +306,7 @@
 
   addEventListener("m24-options", event => {
     miniOpts = event.detail || {};
+    lyricsButton.hidden = !(miniOpts.lyrics && miniOpts.lyricsPanel);
     applyMiniStyle();
   });
 
@@ -286,7 +316,7 @@
     else if (event.detail === "audio:on" || event.detail === "audio:off") {
       audioOnly = event.detail === "audio:on";
       showCover();
-    } else if (["previous", "toggle", "next", "media"].includes(event.detail)) player[event.detail]();
+    } else if (["previous", "toggle", "next", "media", "like", "shuffle", "repeat"].includes(event.detail)) player[event.detail]();
   });
   addEventListener("DOMContentLoaded", () => send("hello"));
 })();

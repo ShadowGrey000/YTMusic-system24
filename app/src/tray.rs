@@ -6,7 +6,7 @@ use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
 
-const ITEMS: [Option<(&str, Command)>; 10] = [
+const ITEMS: [Option<(&str, Command)>; 11] = [
     Some(("Show", Command::Show)),
     Some(("Mini player", Command::Mini)),
     Some(("Desktop widget", Command::Widget)),
@@ -14,6 +14,7 @@ const ITEMS: [Option<(&str, Command)>; 10] = [
     Some(("Play / pause", Command::Page("toggle"))),
     Some(("Next", Command::Page("next"))),
     Some(("Previous", Command::Page("previous"))),
+    Some(("Like / unlike", Command::Page("like"))),
     None,
     Some(("Settings", Command::Settings)),
     Some(("Quit", Command::Quit)),

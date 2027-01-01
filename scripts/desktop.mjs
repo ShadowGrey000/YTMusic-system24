@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const handlers = {}, reports = [], nodes = [], filters = [];
+// Links for crash recovery arrive on their own schedule, so keep them apart.
+const handlers = {}, reports = [], links = [], nodes = [], filters = [];
 const video = {currentTime:42, duration:300, volume:.5, paused:false,
   pause() { this.paused=true; }, async setSinkId(id) {this.sinkId=id;}};
-let sources=0, contexts=[], disconnects=0, gains=[], analysers=[], rafCallbacks=[];
+let sources=0, contexts=[], limiters=[], disconnects=0, gains=[], analysers=[], rafCallbacks=[];
 function audioNode(){
   return {connect(target){this.next=target; return target;},disconnect(){disconnects++;this.next=null;},
     gain:{value:1},frequency:{value:0},threshold:{value:0},ratio:{value:1},knee:{value:0},attack:{value:0},release:{value:0},
@@ -20,20 +21,23 @@ class AudioContext {
   async resume(){this.state="running";}
   createBiquadFilter(){ const f=audioNode();filters.push(f);return f; }
   createGain(){const g=audioNode();gains.push(g);return g;}
-  createDynamicsCompressor(){return audioNode();}
+  createDynamicsCompressor(){const c=audioNode();limiters.push(c);return c;}
   createAnalyser(){const a=audioNode();analysers.push(a);return a;}
   createMediaElementSource(v){assert.equal(v,video);sources++;return audioNode();}
   async setSinkId(id){this.sinkId=id;}
 }
 const addEventListener = (name,fn)=>handlers[name]=fn;
 const send = (name,detail)=>handlers["m24-"+name]({detail});
-const win={ipc:{postMessage:s=>reports.push(JSON.parse(s))},innerWidth:800};
-let bar=null;
+const win={ipc:{postMessage:s=>{const r=JSON.parse(s);(r.event==="resume"?links:reports).push(r);}},innerWidth:800};
+let bar=null, moviePlayer=null;
 const rootAttrs = new Map();
 const document={
   hidden:false,
   hasFocus:()=>true,
-  createElement:tag=>({tag,style:{},remove(){const i=nodes.indexOf(this);if(i>=0)nodes.splice(i,1);},textContent:"",setAttribute(){},
+  createElement:tag=>({tag,style:{},remove(){const i=nodes.indexOf(this);if(i>=0)nodes.splice(i,1);},textContent:"",
+    attrs:{},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];},
+    children:[],append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},scrollTo(){},
+    addEventListener(name,fn){this["on"+name]=fn;},
     getContext:()=>({clearRect(){},fillRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){}})}),
   head:{append(){}},body:{append(n){nodes.push(n);}},
   documentElement:{
@@ -42,7 +46,7 @@ const document={
     removeAttribute(k){rootAttrs.delete(k);},
     hasAttribute(k){return rootAttrs.has(k);}
   },
-  querySelector:q=>q.includes("video")? video : q.startsWith("ytmusic-player-bar") ? bar : null,
+  querySelector:q=>q==="#movie_player" ? moviePlayer : q.includes("video")? video : q.startsWith("ytmusic-player-bar") ? bar : null,
   querySelectorAll:()=>[video],addEventListener
 };
 const navigator={mediaSession:{metadata:{title:"Test A",artist:"Sample",album:"Demo Album"}}};
@@ -66,7 +70,7 @@ send("app","down"); assert.equal(video.volume,.5);
 send("options",{resume:true,lyrics:true,notify:true,sink:"test"});
 assert.equal(video.sinkId,"test");
 assert.equal(reports.find(r=>r.event==="track").value.title,"Test A");
-assert.equal(reports.find(r=>r.event==="resume").value,"https://music.youtube.com/watch?v=abcdefghijk&list=PLdemo&t=42s");
+assert.equal(links[0].value,"https://music.youtube.com/watch?v=abcdefghijk&list=PLdemo&t=42s");
 send("lrc","[00:00.00]First\n[00:42.00]Second");
 assert.equal(nodes[0].textContent,"Second");
 navigator.mediaSession.metadata.title="Test B";
@@ -113,6 +117,17 @@ assert.equal(reports.at(-1).value.title,"Player title");
 assert.equal(reports.at(-1).value.artist,"Player artist");
 assert.equal(reports.at(-1).value.album,"Album");
 assert.equal(reports.at(-1).value.videoId,"abcdefghijk");
+const songBar=bar;
+bar.isConnected=false;
+bar={isConnected:true,querySelector:q=>q.includes(".title")?{textContent:"A video"}:
+  q===".byline, .subtitle"?{textContent:"Player artist • 1.8B views • 19M likes"}:null};
+handlers.timeupdate({target:actual});
+assert.equal(reports.at(-1).value.title,"A video");
+assert.equal(reports.at(-1).value.album,undefined,"a view count is not an album");
+bar.isConnected=false;
+bar=songBar;
+bar.isConnected=true;
+handlers.timeupdate({target:actual});
 const count=reports.length;
 handlers.timeupdate({target:actual});
 handlers.pause({target:video});
@@ -196,6 +211,66 @@ assert.equal(lyricNode.textContent,"Manual line");
 send("lrc",{text:"[00:05.00]Auto line",auto:true});
 assert.equal(lyricNode.textContent,"Manual line","manual LRC takes precedence over auto LRC");
 
+// The equalizer alone must pass through the limiter: raised bands would distort otherwise.
+const last=limiters.at(-1);
+send("options",{equalizer:true});
+assert.equal(filters.at(-1).next,last,"equalizer feeds the limiter");
+// Loudness matching: a quiet song is raised, a loud one is lowered only as far as YouTube has not.
+const loudness=audioConfig=>{
+  moviePlayer={getVideoData:()=>({video_id:"abcdefghijk"}),getPlayerResponse:()=>({playerConfig:{audioConfig}})};
+  send("options",{normalize:true});
+  return Math.round(20*Math.log10(gains[3].gain.value)*100)/100;
+};
+assert.equal(loudness({loudnessDb:-13,trackAbsoluteLoudnessLkfs:-20,loudnessTargetLkfs:-7}),6);
+assert.equal(loudness({loudnessDb:3,trackAbsoluteLoudnessLkfs:-4,loudnessTargetLkfs:-7}),-7);
+assert.equal(loudness({loudnessDb:-4}),4);
+assert.equal(loudness({loudnessDb:-40}),12,"the change is limited to 12 dB");
+assert.equal(loudness({}),0);
+send("options",{normalize:true,normalizeMode:"live"});
+assert.equal(gains[0].next,last,"the live compressor is still available");
+
+// Skips each part once, and again when the song repeats.
+send("options",{skips:true});
+video.duration=200;
+const at=time=>{video.currentTime=time;handlers.timeupdate({target:video});return video.currentTime;};
+send("skips",{video:"abcdefghijk",segments:[[0,12],[150,200]]});
+assert.equal(at(1),12);
+assert.equal(at(2),2,"going back into a part plays it");
+assert.equal(at(151),200);
+at(199);
+assert.equal(at(.5),12,"a repeated song is skipped again");
+send("skips",{video:"otherothero",segments:[[0,12]]});
+assert.equal(at(1),1,"parts of another video are ignored");
+
+// A cancelled sleep fade restores the volume, and a second fade does not keep a lowered one.
+video.volume=.8;
+send("fade",30);
+video.volume=.2;
+send("fade",30);
+assert.equal(video.volume,.8);
+video.volume=.3;
+send("fade",-1);
+assert.equal(video.volume,.8);
+assert.equal(video.paused,false);
+
+// Lyrics panel: timed lines can be clicked, plain ones are only listed.
+send("options",{lyrics:true,lyricsPanel:true});
+const panel=nodes.find(n=>n.id==="m24-lyrics-panel"), line=nodes.find(n=>n.id==="m24-lyrics");
+send("lrc",{text:"[00:10.00]One\n[00:20.00]Two",auto:false});
+at(21);
+assert.deepEqual(panel.list.children.map(row=>row.attrs["aria-current"]),[undefined,"true"]);
+assert.equal(line.hidden,true,"the panel replaces the floating line");
+panel.list.children[0].onclick();
+assert.equal(video.currentTime,10);
+send("app","lyrics");
+assert.ok(panel.hidden);
+assert.equal(line.hidden,false);
+send("lrc","");
+send("lrc",{text:"Word\nAnother",auto:true,plain:true});
+assert.deepEqual(panel.list.children.map(row=>row.tag+row.textContent),["pWord","pAnother"]);
+send("options",{});
+assert.ok(!nodes.includes(panel));
+
 const shared=vm.createContext({});
 vm.runInContext(read("extension/settings.js"),shared);
 const config=shared.M24.normalize({customAccent:"#1a2b3c",customFont:"url(x)",particleCount:10000,
@@ -221,5 +296,5 @@ assert.equal(imported.radius,7);
 assert.equal(imported.siteRules,undefined);
 assert.deepEqual(shared.M24.importPreset(imported),imported);
 assert.throws(()=>shared.M24.importPreset({unrelated:"data"}));
-console.log("PASS: optional audio, EQ limits and bypass, output, playback state, resume, lyrics, timer, Discord artwork and Universal theme validation.");
+console.log("PASS: optional audio, EQ limits and bypass, loudness, skipping, lyrics panel, output, playback state, resume, lyrics, timer, Discord artwork and Universal theme validation.");
 

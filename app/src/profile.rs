@@ -207,10 +207,15 @@ fn activate(base: &Path, current: &Path, destination: &Path, copy: bool) -> io::
         validate_destination(current, destination)?;
         fs::create_dir(destination)?;
         let result = (|| {
-            for name in ["browser", "state.txt", "desktop.json", "resume.txt"] {
-                if matches!(name, "desktop.json" | "resume.txt")
-                    && !current.join(name).try_exists()?
-                {
+            for name in [
+                "browser",
+                "state.txt",
+                "desktop.json",
+                "resume.txt",
+                "history.jsonl",
+                "scrobble.dat",
+            ] {
+                if !matches!(name, "browser" | "state.txt") && !current.join(name).try_exists()? {
                     continue;
                 }
                 copy_tree(&current.join(name), &destination.join(name))?;

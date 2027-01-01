@@ -2,8 +2,13 @@
 
 mod desktop;
 mod discord;
+mod http;
+mod listens;
 mod lyrics;
 mod profile;
+mod scrobble;
+mod secure;
+mod skips;
 mod store;
 mod system;
 mod tray;
@@ -28,8 +33,12 @@ use tao::{
 };
 use webview2_com::{
     BrowserExtensionEnableCompletedHandler, CallDevToolsProtocolMethodCompletedHandler,
-    Microsoft::Web::WebView2::Win32::{ICoreWebView2_13, ICoreWebView2Profile7},
-    ProfileAddBrowserExtensionCompletedHandler, take_pwstr,
+    Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, ICoreWebView2_13,
+        ICoreWebView2Profile7,
+    },
+    ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler, take_pwstr,
 };
 use windows::{
     Win32::{
@@ -57,7 +66,17 @@ type Proxy = EventLoopProxy<UserEvent>;
 
 const HOME: &str = "https://music.youtube.com/";
 const TITLE: &str = "YT Music // system24";
-const SHOW_EVENT: PCWSTR = w!("Local\\YTMusicSystem24Show");
+// Debug builds use their own names, so they can run next to an installed copy.
+const INSTANCE: PCWSTR = if cfg!(debug_assertions) {
+    w!("Local\\YTMusicSystem24Debug")
+} else {
+    w!("Local\\YTMusicSystem24")
+};
+const SHOW_EVENT: PCWSTR = if cfg!(debug_assertions) {
+    w!("Local\\YTMusicSystem24DebugShow")
+} else {
+    w!("Local\\YTMusicSystem24Show")
+};
 const RESTARTED: &str = "--restarted";
 const BACKGROUND: (u8, u8, u8, u8) = (12, 12, 12, 255);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 400.0);
@@ -91,6 +110,14 @@ pub enum UserEvent {
     Lyrics(u64, String, Result<lyrics::LyricsResult, String>),
     Audio(system::AudioChange),
     Power(u32),
+    /// Windows created the taskbar button.
+    TaskbarButton,
+    /// The page's process ended. True when the whole browser engine did.
+    Crashed(bool),
+    /// Progress of scrobbling, and the result of connecting an account.
+    Scrobble(String),
+    Linked(String),
+    Skips(String, Vec<skips::Segment>),
     WidgetMoved(i32, i32),
     Status(String),
     Scan(String),
@@ -229,11 +256,12 @@ fn run() -> Result<(), Error> {
         .with_maximized(state.maximized)
         .build(&event_loop)?;
 
-    system::watch_power(windows::Win32::Foundation::HWND(window.hwnd() as _), proxy.clone());
+    system::watch_window(windows::Win32::Foundation::HWND(window.hwnd() as _), proxy.clone());
     let mut state = state;
     state.cache = desktop.config["cache"].as_u64().unwrap_or_default().min(2048);
     let mut context = WebContext::new(Some(data.join("browser")));
     let webview = main_webview(&window, &mut context, &proxy, &state)?;
+    watch_crashes(&webview, &proxy)?;
     let themed = proxy.clone();
     add_extension(&webview, &theme, true, move |id| {
         let _ = themed.send_event(UserEvent::ThemeReady(id));
@@ -247,6 +275,7 @@ fn run() -> Result<(), Error> {
     let mut app = App {
         desktop,
         launched_with: engine_options(&state),
+        launched_at: Instant::now(),
         tray: tray::create(&proxy).ok(),
         window,
         webview,
@@ -326,11 +355,25 @@ fn run() -> Result<(), Error> {
             Event::UserEvent(UserEvent::Power(kind)) => {
                 app.power_changed(kind);
             }
+            Event::UserEvent(UserEvent::TaskbarButton) => app.show_taskbar_buttons(true),
+            Event::UserEvent(UserEvent::Crashed(browser_lost)) => {
+                if app.recover(browser_lost) {
+                    *control = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(UserEvent::Scrobble(text)) => app.scrobble_status(text),
+            Event::UserEvent(UserEvent::Linked(text)) => {
+                app.desktop.linking = false;
+                app.scrobble_status(text);
+                app.desktop_settings();
+            }
+            Event::UserEvent(UserEvent::Skips(video, found)) => app.skips_loaded(&video, &found),
             Event::UserEvent(UserEvent::WidgetMoved(x, y)) => {
                 app.widget_moved(x, y);
             }
             Event::UserEvent(UserEvent::Updated(msg)) => {
                 app.desktop.updating = false;
+                app.desktop.updated |= msg.starts_with("Installed");
                 app.desktop.status = msg;
                 app.desktop_settings();
             }
@@ -389,6 +432,7 @@ fn run() -> Result<(), Error> {
             _ => {}
         }
     });
+    app.end_listen();
     app.remove_notification_icon();
     if let Some(dir) = temp {
         drop(app.settings.take());
@@ -474,6 +518,7 @@ struct App {
     state: State,
     /// The options as they were when the browser engine started.
     launched_with: EngineOptions,
+    launched_at: Instant,
     data: PathBuf,
     base: PathBuf,
     change: Option<profile::Change>,
@@ -492,6 +537,10 @@ impl App {
     fn run(&mut self, command: Command, target: &EventLoopWindowTarget<UserEvent>) -> bool {
         match command {
             Command::PageLoaded => {
+                // A page that loads again has lost its lyrics and song details.
+                self.desktop.track = serde_json::Value::Null;
+                self.desktop.lyrics_key.clear();
+                self.desktop.skips_video.clear();
                 self.push_audio();
                 self.push_eco();
                 self.tell_page(if self.full.is_some() { "mini:on" } else { "mini:off" });
@@ -499,6 +548,7 @@ impl App {
             }
             Command::SettingsLoaded => {
                 self.read_startup();
+                self.desktop.output_device = system::default_output();
                 self.update_settings();
                 self.desktop_settings();
             }
@@ -830,6 +880,28 @@ fn build_main_webview(
         .build(window)
 }
 
+/// Without this, the window stays blank when the page's process ends.
+fn watch_crashes(webview: &WebView, proxy: &Proxy) -> Result<(), Error> {
+    let proxy = proxy.clone();
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_, details| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        if let Some(details) = details {
+            unsafe { details.ProcessFailedKind(&mut kind)? };
+        }
+        // WebView2 replaces the other processes, such as the GPU one, by itself.
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+        {
+            let browser_lost = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+            let _ = proxy.send_event(UserEvent::Crashed(browser_lost));
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { webview.controller().CoreWebView2()?.add_ProcessFailed(&handler, &mut token)? };
+    Ok(())
+}
+
 /// Adds a bundled extension, then reports its id. The first page waits for this, so it
 /// is themed and free of ads from the start.
 fn add_extension(
@@ -962,7 +1034,7 @@ fn is_google(url: &str) -> bool {
 fn single_instance(restarted: bool) -> Result<Option<HANDLE>, Error> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let handle = unsafe { CreateMutexW(None, false, w!("Local\\YTMusicSystem24"))? };
+        let handle = unsafe { CreateMutexW(None, false, INSTANCE)? };
         if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
             return Ok(Some(handle));
         }

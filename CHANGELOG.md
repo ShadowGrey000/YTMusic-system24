@@ -2,6 +2,29 @@
 
 All notable changes to **YT Music // system24** are documented in this file.
 
+## 2.6.0
+
+### Windows app
+
+- **Lyrics panel** — Read all lyrics beside the player and click a line to play from there. LRCLIB lookups now also find close matches and lyrics without timing.
+- **Scrobbling** — Send played songs to ListenBrainz or Last.fm. Songs wait on your PC while you are offline, and account tokens are encrypted.
+- **Listening history** — Optional top songs and artists, kept only on your PC.
+- **Skip parts without music** — Jump over intros, outros and talking in music videos with SponsorBlock data.
+- **Taskbar buttons** — Previous, play, next and like in the taskbar preview.
+- **Like button** — In the mini player, desktop widget, tray menu, taskbar preview and global shortcuts. Shuffle and repeat have shortcuts too, and shortcuts accept F-keys, digits and arrow keys.
+- **Equalizer** — Save your own presets and use a different sound for each output. A limiter now prevents distortion when bands are raised.
+- **Normalize volume** — Matches the loudness of each song by default. The live compressor is still available as a method.
+- **Discord** — Works without creating your own Discord application.
+- **Recovery** — The page reloads and returns to the same song if it stops working. Settings are saved in one step, and a damaged settings file is kept as a copy.
+- **Updates** — Only the newest backup of the EXE is kept, and the restart button shows when an update is ready.
+- **Crossfade** is now called **Fade between tracks**, because the songs do not overlap.
+- Fixed **Cancel timer** doing nothing once the music had started to fade.
+- Fixed view counts of music videos being reported as the album.
+
+### Browser extension
+
+- Added an icon.
+
 ## 2.5.0
 
 ### Windows app

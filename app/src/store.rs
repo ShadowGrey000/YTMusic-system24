@@ -1,13 +1,15 @@
+use serde_json::{Value, json};
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
-type Files = &'static [(&'static str, &'static str)];
+type Files = &'static [(&'static str, &'static [u8])];
 
 macro_rules! files {
     ($folder:literal: $($name:literal),* $(,)?) => {
-        &[$(($name, include_str!(concat!($folder, $name)))),*]
+        &[$(($name, include_bytes!(concat!($folder, $name)) as &[u8])),*]
     };
 }
 
@@ -22,6 +24,9 @@ const THEME: Files = files!["../../extension/":
     "popup.html",
     "popup.css",
     "popup.js",
+    "icon16.png",
+    "icon48.png",
+    "icon128.png",
 ];
 
 const AD_BLOCKER: Files = files!["../adblock/":
@@ -53,11 +58,38 @@ fn unpack(dir: PathBuf, files: Files) -> io::Result<PathBuf> {
     fs::create_dir_all(&dir)?;
     for (name, content) in files {
         let path = dir.join(name);
-        if fs::read(&path).ok().as_deref() != Some(content.as_bytes()) {
+        if fs::read(&path).ok().as_deref() != Some(*content) {
             fs::write(path, content)?;
         }
     }
     Ok(dir)
+}
+
+/// Replaces a file in one step, so a crash or power cut leaves the old or the new version.
+pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
+    let folder = path.parent().ok_or_else(|| io::Error::other("Missing parent folder"))?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(content)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+/// Reads saved JSON settings. A damaged file is kept beside the new one for recovery, and the
+/// second value says so.
+pub fn read_settings(path: &Path) -> (Value, Option<String>) {
+    let Ok(bytes) = fs::read(path) else { return (json!({}), None) };
+    if let Some(value) = serde_json::from_slice(&bytes).ok().filter(Value::is_object) {
+        return (value, None);
+    }
+    let copy = path.with_extension("damaged.json");
+    let note = match fs::rename(path, &copy) {
+        Ok(()) => {
+            format!("Your settings were damaged and have been reset. Copy: {}", copy.display())
+        }
+        Err(_) => "Your settings were damaged and have been reset.".into(),
+    };
+    (json!({}), Some(note))
 }
 
 pub struct State {
@@ -79,7 +111,7 @@ impl State {
     }
 
     pub fn save(&self, data: &Path) -> io::Result<()> {
-        fs::write(data.join("state.txt"), self.text())
+        write(&data.join("state.txt"), self.text().as_bytes())
     }
 
     fn text(&self) -> String {
@@ -132,6 +164,22 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaces_settings_and_keeps_a_damaged_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        assert_eq!(read_settings(&path), (json!({}), None));
+        write(&path, br#"{"a":1}"#).unwrap();
+        write(&path, br#"{"a":2}"#).unwrap();
+        assert_eq!(read_settings(&path), (json!({"a": 2}), None));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file is left");
+
+        fs::write(&path, br#"{"a":"#).unwrap();
+        let (value, note) = read_settings(&path);
+        assert!(value == json!({}) && note.is_some());
+        assert_eq!(fs::read(dir.path().join("desktop.damaged.json")).unwrap(), br#"{"a":"#);
+    }
 
     #[test]
     fn reads_state_and_ignores_damage() {

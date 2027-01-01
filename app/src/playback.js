@@ -18,13 +18,27 @@
   }
   const graphs = new WeakMap();
   let prefs = {}, previous, lastTrack="", lastReported="", lastCover="", lastSave=0, lastProgress=0;
-  let lines=[], manualLrc=false, lyrics, theme, fading, ecoActive=false, ecoObserver;
+  let lines=[], plainLyrics="", manualLrc=false, lyrics, panel, panelClosed=false, activeLine=-1, browsedAt=0;
+  let theme, fading, fadingVideo, fadeVolume=1, skips={video:"",segments:[]}, skipFrom=0, ecoActive=false, ecoObserver;
   let vizCanvas, vizCtx, vizFrame=0, vizLastDraw=0, vizBins;
   let crossfadeOut=false, crossfadeInTrack="", baseVolume=null;
   const frequencies = [32,64,125,250,500,1000,2000,4000,8000,16000];
 
   function needsWebAudio() {
     return !!(prefs.equalizer || prefs.normalize || prefs.boost || prefs.visualizer || prefs.crossfade);
+  }
+
+  // YouTube measures every track. Its player turns loud ones down to its own target, but never
+  // raises quiet ones. This brings all of them to -14 LUFS, the usual streaming level.
+  function trackGain() {
+    try {
+      const audio=document.querySelector("#movie_player").getPlayerResponse().playerConfig.audioConfig;
+      const target=Number.isFinite(audio.loudnessTargetLkfs) ? audio.loudnessTargetLkfs : -14;
+      const loudness=[audio.trackAbsoluteLoudnessLkfs,audio.perceptualLoudnessDb,target+audio.loudnessDb].find(Number.isFinite);
+      if (loudness===undefined) return 1;
+      const db=-14-Math.min(loudness,target);
+      return 10**(Math.min(12,Math.max(-12,db))/20);
+    } catch { return 1; }
   }
 
   // A media element can only be connected once. Keep its source when bypassing effects.
@@ -59,6 +73,7 @@
         if (limiter.release) limiter.release.value=0.08;
         const fadeGain = ctx.createGain();
         fadeGain.gain.value=1;
+        const loudGain = ctx.createGain();
         const analyser = typeof ctx.createAnalyser === "function" ? ctx.createAnalyser() : null;
         if (analyser) {
           analyser.fftSize=256;
@@ -67,19 +82,22 @@
         let source;
         try { source = ctx.createMediaElementSource(video); }
         catch (error) { void ctx.close(); throw error; }
-        graph = {ctx,source,filters,compressor,gain,boostGain,limiter,fadeGain,analyser};
+        graph = {ctx,source,filters,compressor,gain,boostGain,limiter,fadeGain,loudGain,analyser};
         graphs.set(video,graph);
       }
       if (graph) {
-        const {ctx,source,filters,compressor,gain,boostGain,limiter,fadeGain,analyser}=graph;
+        const {ctx,source,filters,compressor,gain,boostGain,limiter,fadeGain,loudGain,analyser}=graph;
+        const live = prefs.normalizeMode==="live";
         const useViz = !!(prefs.visualizer && analyser);
-        const routing = [!!prefs.equalizer, !!prefs.normalize, !!prefs.boost, !!prefs.crossfade, useViz].join();
+        const routing = [!!prefs.equalizer, !!prefs.normalize, live, !!prefs.boost, !!prefs.crossfade, useViz].join();
         if (routing !== graph.routing) {
-          for (const node of [source,...filters,compressor,gain,boostGain,limiter,fadeGain,analyser].filter(Boolean)) node.disconnect();
+          for (const node of [source,...filters,compressor,gain,boostGain,limiter,fadeGain,loudGain,analyser].filter(Boolean)) node.disconnect();
           let tail=source;
           if (prefs.equalizer) for (const filter of filters) tail=tail.connect(filter);
-          if (prefs.normalize) tail=tail.connect(compressor).connect(gain);
-          if (prefs.boost) tail=tail.connect(boostGain).connect(limiter);
+          if (prefs.normalize) tail=live ? tail.connect(compressor).connect(gain) : tail.connect(loudGain);
+          if (prefs.boost) tail=tail.connect(boostGain);
+          // Each of these can push the signal past the point where it distorts.
+          if (prefs.equalizer || prefs.normalize || prefs.boost) tail=tail.connect(limiter);
           if (prefs.crossfade) tail=tail.connect(fadeGain);
           if (useViz) tail=tail.connect(analyser);
           tail.connect(ctx.destination);
@@ -89,6 +107,10 @@
           const db=Math.min(12,Math.max(-12,Number(prefs.bands?.[i])||0));
           if (f.gain.value !== db) f.gain.value=db;
         });
+        if (prefs.normalize && !live) {
+          const factor=trackGain();
+          if (loudGain.gain.value !== factor) loudGain.gain.value=factor;
+        }
         if (prefs.boost) {
           const factor=Math.min(2.5,Math.max(1,Number(prefs.boostGain||130)/100));
           if (boostGain.gain.value !== factor) boostGain.gain.value=factor;
@@ -285,17 +307,76 @@
     image.src=url;
   }
 
+  // The side panel lists every line. A click on a timed line plays from there.
+  function buildPanel() {
+    panel=document.createElement("aside");
+    panel.id="m24-lyrics-panel";
+    panel.setAttribute("aria-label","Lyrics");
+    const close=document.createElement("button");
+    close.type="button";close.className="close";close.textContent="[x]";close.title="Close lyrics";
+    close.addEventListener("click",()=>togglePanel());
+    panel.list=document.createElement("div");
+    for (const name of ["wheel","pointerdown"]) panel.list.addEventListener(name,()=>{browsedAt=Date.now();},{passive:true});
+    panel.append(close,panel.list);
+    document.body.append(panel);
+  }
+  function fillPanel() {
+    if (!panel) return;
+    activeLine=-1;
+    const rows=lines.length ? lines.map(([time,text])=>{
+      const row=document.createElement("button");
+      row.type="button";row.textContent=text || "♪";
+      row.addEventListener("click",()=>{
+        const video=media();
+        if (video) video.currentTime=Math.max(0,time-(Number(prefs.lyricOffset)||0));
+        browsedAt=0;
+      });
+      return row;
+    }) : (plainLyrics || "No lyrics for this song.").split(/\r?\n/).map(text=>{
+      const row=document.createElement("p");
+      row.textContent=text;
+      return row;
+    });
+    panel.list.replaceChildren(...rows);
+    panel.list.scrollTop=0;
+  }
+  function togglePanel() {
+    panelClosed=!panelClosed;
+    syncPanel();
+    drawLyrics(media());
+  }
+  function syncPanel() {
+    const wanted=!!(prefs.lyrics && prefs.lyricsPanel);
+    if (!wanted && panel) { panel.remove(); panel=null; }
+    if (wanted && !panel) { buildPanel(); fillPanel(); }
+    if (panel) panel.hidden=panelClosed;
+  }
+  function followPanel(index) {
+    if (!panel || panel.hidden || index===activeLine) return;
+    const rows=panel.list.children;
+    rows[activeLine]?.removeAttribute("aria-current");
+    activeLine=index;
+    const row=rows[index];
+    if (!row) return;
+    row.setAttribute("aria-current","true");
+    // Leave the list alone for a moment after the user scrolled it.
+    if (Date.now()-browsedAt>4000) panel.list.scrollTo({top:row.offsetTop-panel.list.clientHeight/2,behavior:"smooth"});
+  }
+
   function drawLyrics(video) {
     if (!lyrics || !video) return;
     let text="";
     if (lines.length) {
       const time=video.currentTime+(Number(prefs.lyricOffset)||0);
-      text=lines.findLast(l=>l[0]<=time)?.[1] || "";
+      const index=lines.findLastIndex(l=>l[0]<=time);
+      text=lines[index]?.[1] || "";
+      followPanel(index);
     } else {
       text=document.querySelector('ytmusic-player-page [class*="lyric"] [aria-current="true"], ytmusic-lyrics-renderer .active, ytmusic-player-page [class*="lyric"][class*="active"]')?.textContent?.trim() || "";
     }
     if (lyrics.textContent!==text) lyrics.textContent=text;
-    lyrics.hidden=!text;
+    // The panel already shows the line, except in the mini player, which covers the panel.
+    lyrics.hidden=!text || !!(panel && !panel.hidden && lines.length && !document.documentElement.hasAttribute("data-m24-mini"));
   }
 
   addEventListener("m24-lrc",e=>{
@@ -305,13 +386,15 @@
     if (auto && manualLrc) return;
     if (!auto) manualLrc = !!text;
     lines=[];
-    for(const line of text.split(/\r?\n/)){
+    plainLyrics = isObj && e.detail.plain ? text : "";
+    if (!plainLyrics) for(const line of text.split(/\r?\n/)){
       for(const match of line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)){
         lines.push([Number(match[1])*60+Number(match[2]),line.replace(/\[[^\]]+\]/g,"").trim()]);
       }
     }
     lines.sort((a,b)=>a[0]-b[0]);
     if (!auto) info(lines.length ? lines.length+" timed lines loaded for this track." : "No timed lines loaded.");
+    fillPanel();
     drawLyrics(media());
   });
 
@@ -356,7 +439,8 @@
     const player=bar();
     const text=selector=>player?.querySelector(selector)?.textContent?.trim() || "";
     const bylineParts=text(".byline, .subtitle").split(/\s*[•·]\s*/).map(s=>s.trim()).filter(Boolean);
-    const barAlbum=bylineParts.length>=2 && !/^\d{4}$/.test(bylineParts[1]) ? bylineParts[1] : "";
+    // Songs show "artist • album • year". Videos show views and likes there instead.
+    const barAlbum=bylineParts.length>=3 && /^\d{4}$/.test(bylineParts.at(-1)) ? bylineParts.at(-2) : "";
     const album=session?.album || barAlbum || "";
     const playlist=document.querySelector("ytmusic-player-queue-item[selected]")?.closest?.("ytmusic-player-queue")?.querySelector?.(".title")?.textContent?.trim()
       || new URLSearchParams(location.search || "").get("list") || "";
@@ -394,10 +478,11 @@
     return timeline;
   }
   function needsTrackReport() {
-    return !!(prefs.notify || prefs.discord || (prefs.lyrics && prefs.autoLyrics === "lrclib") || prefs.widget || prefs.taskbarProgress);
+    return !!(prefs.notify || prefs.discord || (prefs.lyrics && prefs.autoLyrics === "lrclib") || prefs.widget || prefs.taskbarProgress ||
+      prefs.stats || prefs.scrobble || prefs.skips);
   }
   function reportProgress(video, force) {
-    if (!video || !(prefs.taskbarProgress || prefs.widget)) return;
+    if (!video || !(prefs.taskbarProgress || prefs.widget || prefs.stats || prefs.scrobble)) return;
     const now = Date.now();
     if (!force && now - lastProgress < 1500) return;
     lastProgress = now;
@@ -414,7 +499,9 @@
     if (key!==lastTrack) {
       if (lastTrack) {
         lines=[];
+        plainLyrics="";
         manualLrc=false;
+        fillPanel();
         if (prefs.crossfade && crossfadeOut) {
           crossfadeInTrack = key;
           crossfadeOut = false;
@@ -423,7 +510,7 @@
       lastTrack=key;
     }
     if (!active(video) || !needsTrackReport()) return;
-    const vid = (prefs.discord || prefs.autoLyrics === "lrclib") ? currentVideoId() : "";
+    const vid = (prefs.discord || prefs.autoLyrics === "lrclib" || prefs.scrobble || prefs.skips) ? currentVideoId() : "";
     const artwork=prefs.discord && prefs.discordArtwork!==false ? discordCover(song, vid) : "";
     // Artwork can arrive after the text. Send a new activity without changing tracks.
     const timing=progress(video,key,resync);
@@ -441,7 +528,7 @@
     report("track",item);
   }
   function remember(v,force){
-    if (!prefs.resume || !v || !Number.isFinite(v.duration) || v.currentTime<1) return;
+    if (!v || !Number.isFinite(v.duration) || v.currentTime<1) return;
     if (!force && Date.now()-lastSave<15000) return;
     const link=document.querySelector("ytmusic-player-bar a[href*='watch?v=']");
     const url=new URL(location.pathname==="/watch" ? location.href : link?.href || location.href);
@@ -453,6 +540,26 @@
     report("resume","https://music.youtube.com/watch?"+params);
     lastSave=Date.now();
   }
+  // Jumps over parts of music videos that SponsorBlock lists as not music.
+  function skipParts(v) {
+    if (!prefs.skips || !skips.segments.length || currentVideoId()!==skips.video) return;
+    const now=v.currentTime;
+    // The song started over, so its parts may be skipped again.
+    if (now<3 && skipFrom>v.duration-5) for (const part of skips.segments) part.done=false;
+    skipFrom=now;
+    for (const part of skips.segments) {
+      if (part.done || now<part.start || now>=part.end-.5) continue;
+      // Only once, so going back into the part plays it.
+      part.done=true;
+      v.currentTime=Math.min(part.end,v.duration);
+      return;
+    }
+  }
+  addEventListener("m24-skips",e=>{
+    skips={video:e.detail.video,segments:e.detail.segments.map(([start,end])=>({start,end,done:false}))};
+    skipFrom=0;
+  });
+
   function changed(e){
     const v=media(e?.target);
     if(!v || (e && e.target!==v)) return;
@@ -478,7 +585,6 @@
   }
   document.addEventListener("visibilitychange", () => syncVisualizer(media()));
   document.addEventListener("timeupdate",e=>{
-    if (!(prefs.dynamic||prefs.lyrics||prefs.resume||prefs.crossfade||needsTrackReport())) return;
     if(e.target!==media(e.target)) return;
     if (previous!==active(e.target)) {
       changed(e);
@@ -486,21 +592,32 @@
       return;
     }
     if (prefs.dynamic||prefs.lyrics||needsTrackReport()) track(e.target);
+    skipParts(e.target);
     drawLyrics(e.target);
     applyCrossfade(e.target);
     reportProgress(e.target, false);
     remember(e.target,false);
   },true);
 
-  addEventListener("m24-fade",e=>{
-    const v=media();if (!v || v.paused) return;
+  function endFade() {
+    if (!fading) return;
     clearInterval(fading);
-    const start=performance.now(), volume=v.volume,ms=Number(e.detail)*1000;
+    fading=0;
+    fadingVideo.volume=fadeVolume;
+  }
+  // Seconds until the music pauses. A negative number cancels a fade that is running.
+  addEventListener("m24-fade",e=>{
+    const ms=Number(e.detail)*1000;
+    endFade();
+    const v=media();
+    if (ms<0 || !v || v.paused) return;
     if(!ms){v.pause();return;}
+    const start=performance.now();
+    fadingVideo=v;fadeVolume=v.volume;
     fading=setInterval(()=>{
       const left=1-(performance.now()-start)/ms;
-      if(left<=0 || v.paused){clearInterval(fading);fading=0;v.pause();v.volume=volume;}
-      else v.volume=volume*left;
+      if(left<=0 || v.paused){v.pause();endFade();}
+      else v.volume=fadeVolume*left;
     },150);
   });
 
@@ -517,7 +634,7 @@
         const res = v.play?.();
         if (res && typeof res.catch === "function") res.catch(() => {});
       }
-    }
+    } else if (e.detail==="lyrics") togglePanel();
   });
 
   addEventListener("m24-eco",e=>{
@@ -564,6 +681,16 @@
           text-align:center;max-width:85vw;pointer-events:none}
         html[data-m24-mini] #m24-lyrics{bottom:6px;font-size:12px;padding:2px;width:94%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:2147483647}
         html[data-m24-mini]:has(#m24-lyrics:not([hidden])) #m24-mini{padding-bottom:30px;z-index:2147483646;--mini-extra:18px}
+        #m24-lyrics-panel{position:fixed;top:76px;right:16px;bottom:96px;width:min(380px,calc(100vw - 32px));z-index:2147483000;box-sizing:border-box;
+          display:flex;flex-direction:column;background:var(--m24-panel,#141414);color:var(--m24-text,#cecece);border:1px solid var(--m24-line,#323232);font:15px/1.5 var(--m24-font,monospace)}
+        #m24-lyrics-panel[hidden]{display:none}
+        #m24-lyrics-panel>div{position:relative;overflow-y:auto;padding:0 16px 40%;overscroll-behavior:contain}
+        #m24-lyrics-panel button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+        #m24-lyrics-panel .close{align-self:flex-end;padding:8px 12px}
+        #m24-lyrics-panel>div>button{display:block;width:100%;padding:6px 0;text-align:start;opacity:.72}
+        #m24-lyrics-panel button:hover,#m24-lyrics-panel button:focus-visible,#m24-lyrics-panel [aria-current]{color:var(--m24-accent,#ff4545);opacity:1;outline:none}
+        #m24-lyrics-panel [aria-current]{font-weight:700}
+        #m24-lyrics-panel p{margin:0;min-height:1.5em;overflow-wrap:anywhere}
         #m24-viz{position:fixed;left:0;right:0;bottom:72px;width:100%;height:48px;pointer-events:none;z-index:900;opacity:.92}
         html[data-m24-mini] #m24-viz, html[data-m24-eco] #m24-viz{display:none!important}
       `;
@@ -573,8 +700,10 @@
     if (prefs.lyrics&&!lyrics) {
       lyrics=document.createElement("div"); lyrics.id="m24-lyrics";lyrics.hidden=true;document.body.append(lyrics);
     } else if(!prefs.lyrics && lyrics){lyrics.remove();lyrics=null;}
+    syncPanel();
     if(!prefs.dynamic && old.dynamic) cover("");
-    if (old.notify!==prefs.notify || old.discord!==prefs.discord || old.discordButton!==prefs.discordButton || old.widget!==prefs.widget || old.autoLyrics!==prefs.autoLyrics) lastReported="";
+    if (old.notify!==prefs.notify || old.discord!==prefs.discord || old.discordButton!==prefs.discordButton || old.widget!==prefs.widget || old.autoLyrics!==prefs.autoLyrics ||
+      old.stats!==prefs.stats || old.scrobble!==prefs.scrobble || old.skips!==prefs.skips) lastReported="";
     if (prefs.widget && !old.widget) syncWidgetAccent();
     changed();drawLyrics(media());
   });

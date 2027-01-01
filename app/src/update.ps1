@@ -31,6 +31,10 @@ try {
     $backup = "$exe.$([guid]::NewGuid()).bak"
     [IO.File]::Move($exe,$backup)
     try { [IO.File]::Move($next,$exe) } catch { [IO.File]::Move($backup,$exe); throw }
+    # Keep only the newest backup. The name must match what this script creates.
+    $pattern = '^' + [regex]::Escape([IO.Path]::GetFileName($exe)) + '\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.bak$'
+    Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match $pattern -and $_.FullName -ne $backup } |
+      Remove-Item -Force -ErrorAction SilentlyContinue
     Write-Output "Installed $tag. Restart to use it. Previous EXE saved as $backup"
   } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 } catch { Write-Output "Update failed. $($_.Exception.Message)" }

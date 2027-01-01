@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    listens::{Listen, Song},
+    scrobble::Job,
+    *,
+};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, process::Command as Process};
 use webview2_com::{
@@ -13,7 +17,10 @@ use windows::Win32::{
 };
 use windows::core::BOOL;
 
-pub const KEYS: [Command; 8] = [
+/// The public ID of this project's Discord application. It names the activity and is not a secret.
+const DISCORD_APP: &str = "1586846267663843400";
+
+pub const KEYS: [Command; 11] = [
     Command::Page("toggle"),
     Command::Page("previous"),
     Command::Page("next"),
@@ -22,9 +29,12 @@ pub const KEYS: [Command; 8] = [
     Command::Mini,
     Command::Show,
     Command::Widget,
+    Command::Page("like"),
+    Command::Page("shuffle"),
+    Command::Page("repeat"),
 ];
 
-const DEFAULT_KEYS: [u64; 8] = [80, 74, 75, 85, 68, 77, 83, 0];
+const DEFAULT_KEYS: [u64; 11] = [80, 74, 75, 85, 68, 77, 83, 0, 0, 0, 0];
 
 #[derive(Default)]
 pub struct Desktop {
@@ -49,7 +59,7 @@ pub struct Desktop {
     pub lyrics_gen: u64,
     pub lyrics_key: String,
     pub lyrics_status: String,
-    pub lyrics_cache: HashMap<String, Option<String>>,
+    pub lyrics_cache: HashMap<String, lyrics::LyricsResult>,
     pub taskbar: system::Taskbar,
     pub widget: Option<widget::DesktopWidget>,
     pub audio_watcher: Option<system::AudioWatcher>,
@@ -66,16 +76,25 @@ pub struct Desktop {
     pub progress_pos: f64,
     pub progress_dur: f64,
     pub accent_hex: String,
+    pub liked: bool,
+    /// Link to the current song and position, for recovery after a crash.
+    pub spot: String,
+    pub crashes: Vec<Instant>,
+    /// Set while the sleep timer is fading the music out.
+    pub fading_until: Option<Instant>,
+    pub updated: bool,
+    pub listen: Option<Listen>,
+    pub scrobbler: Option<std::sync::mpsc::Sender<Job>>,
+    pub scrobble_status: String,
+    pub linking: bool,
+    pub skips_video: String,
+    pub output_device: Option<(String, String)>,
 }
 
 impl Desktop {
     pub fn load(data: &Path, private: bool) -> Self {
-        let config = fs::read(data.join("desktop.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .filter(Value::is_object)
-            .unwrap_or(json!({}));
-        Self { config, private, ..Self::default() }
+        let (config, damage) = store::read_settings(&data.join("desktop.json"));
+        Self { config, private, status: damage.unwrap_or_default(), ..Self::default() }
     }
     fn on(&self, k: &str) -> bool {
         self.config[k] == true
@@ -145,6 +164,28 @@ fn startup(enable: bool) -> Result<(), Error> {
     Ok(())
 }
 
+fn unix_time() -> u64 {
+    std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs()
+}
+
+/// The keys that settings.js offers for global shortcuts.
+fn key_name(code: u64) -> Option<String> {
+    Some(match code {
+        48..=57 | 65..=90 => (code as u8 as char).to_string(),
+        112..=123 => format!("F{}", code - 111),
+        32 => "Space".into(),
+        33 => "Page Up".into(),
+        34 => "Page Down".into(),
+        35 => "End".into(),
+        36 => "Home".into(),
+        37 => "Left".into(),
+        38 => "Up".into(),
+        39 => "Right".into(),
+        40 => "Down".into(),
+        _ => return None,
+    })
+}
+
 fn hotkeys(v: &Value) -> String {
     let mut failed = Vec::new();
     for i in 0..KEYS.len() {
@@ -164,10 +205,9 @@ fn hotkeys(v: &Value) -> String {
             Some("Alt+Shift") => MOD_ALT | MOD_SHIFT,
             _ => MOD_CONTROL | MOD_ALT,
         };
-        if !(65..=90).contains(&code)
-            || unsafe { RegisterHotKey(None, id, mods | MOD_NOREPEAT, code as u32) }.is_err()
-        {
-            failed.push((code as u8 as char).to_string())
+        let Some(name) = key_name(code) else { continue };
+        if unsafe { RegisterHotKey(None, id, mods | MOD_NOREPEAT, code as u32) }.is_err() {
+            failed.push(name);
         }
     }
     if failed.is_empty() {
@@ -177,9 +217,14 @@ fn hotkeys(v: &Value) -> String {
     }
 }
 
-fn valid_client(id: &Value) -> bool {
-    id.as_str()
-        .is_some_and(|s| (16..=21).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+/// The user's own Discord application, or the built-in one when the field is empty.
+fn discord_client(config: &Value) -> Option<&str> {
+    match config["client"].as_str().map(str::trim) {
+        None | Some("") => Some(DISCORD_APP),
+        Some(id) => {
+            ((16..=21).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+        }
+    }
 }
 
 fn notification_icon(window: &Window) -> NOTIFYICONDATAW {
@@ -237,7 +282,11 @@ impl App {
         self.desktop.config["startup"] = json!(enabled);
     }
     pub fn init_desktop(&mut self, hidden: bool) {
-        self.desktop.status = hotkeys(&self.desktop.config);
+        let keys = hotkeys(&self.desktop.config);
+        if !keys.is_empty() {
+            self.desktop.status = keys;
+        }
+        self.show_taskbar_buttons(true);
         self.window_style();
         self.sync_watchers();
         if hidden && self.tray.is_some() {
@@ -257,12 +306,17 @@ impl App {
 
     pub fn sync_watchers(&mut self) {
         // Core Audio disconnect/reconnect notifications: active only when enabled.
-        let need_audio = self.desktop.on("pauseOnDisconnect") || self.desktop.on("smartResume");
+        let need_audio = ["pauseOnDisconnect", "smartResume", "eqSwitch"]
+            .iter()
+            .any(|option| self.desktop.on(option));
         if need_audio && self.desktop.audio_watcher.is_none() {
             self.desktop.audio_watcher = system::AudioWatcher::start(self.proxy.clone());
         } else if !need_audio {
             self.desktop.audio_watcher = None;
             self.desktop.paused_by_disconnect = None;
+        }
+        if self.desktop.on("eqSwitch") {
+            self.apply_output_sound();
         }
         if !self.desktop.on("smartResume") {
             self.desktop.resume_after_sleep = false;
@@ -308,6 +362,7 @@ impl App {
                     self.desktop.progress_pos,
                     self.desktop.progress_dur,
                 );
+                w.set_liked(self.desktop.liked);
                 self.desktop.widget = Some(w);
             }
         } else {
@@ -325,6 +380,20 @@ impl App {
         let pos_ms = (self.desktop.progress_pos.max(0.0) * 1000.0) as u64;
         let dur_ms = (self.desktop.progress_dur.max(0.0) * 1000.0) as u64;
         self.desktop.taskbar.update(hwnd, enabled, self.desktop.playing, pos_ms, dur_ms);
+        self.show_taskbar_buttons(false);
+    }
+
+    pub fn show_taskbar_buttons(&mut self, created: bool) {
+        let hwnd = HWND(self.window.hwnd() as _);
+        let (playing, liked) = (self.desktop.playing, self.desktop.liked);
+        self.desktop.taskbar.show_buttons(hwnd, playing, liked, created);
+    }
+
+    fn store_config(&self) {
+        let _ = store::write(
+            &self.data.join("desktop.json"),
+            self.desktop.config.to_string().as_bytes(),
+        );
     }
 
     fn update_eco(&mut self) {
@@ -359,9 +428,7 @@ impl App {
     pub fn toggle_widget(&mut self) {
         let next = !self.desktop.on("widget");
         self.desktop.config["widget"] = json!(next);
-        if let Ok(bytes) = serde_json::to_vec(&self.desktop.config) {
-            let _ = fs::write(self.data.join("desktop.json"), bytes);
-        }
+        self.store_config();
         self.sync_watchers();
         self.push_audio();
         self.desktop_settings();
@@ -370,9 +437,7 @@ impl App {
     pub fn widget_moved(&mut self, x: i32, y: i32) {
         self.desktop.config["widgetX"] = json!(x);
         self.desktop.config["widgetY"] = json!(y);
-        if let Ok(bytes) = serde_json::to_vec(&self.desktop.config) {
-            let _ = fs::write(self.data.join("desktop.json"), bytes);
-        }
+        self.store_config();
     }
 
     pub fn power_changed(&mut self, kind: u32) {
@@ -408,6 +473,10 @@ impl App {
                 }
             }
             system::AudioChange::DefaultChanged(id) => {
+                if self.desktop.on("eqSwitch") {
+                    self.apply_output_sound();
+                    self.desktop_settings();
+                }
                 if self.desktop.playing && self.desktop.on("pauseOnDisconnect") {
                     if self
                         .desktop
@@ -493,6 +562,11 @@ impl App {
         if !self.desktop.lyrics_status.is_empty() {
             self.settings_event("lyrics", json!(self.desktop.lyrics_status));
         }
+        if !self.desktop.scrobble_status.is_empty() {
+            self.settings_event("scrobble", json!(self.desktop.scrobble_status));
+        }
+        let accounts =
+            if self.desktop.private { Value::Null } else { scrobble::connected(&self.data) };
         if !self.desktop.reclaim_status.is_empty() {
             self.settings_event("reclaim", json!(self.desktop.reclaim_status));
         }
@@ -506,7 +580,11 @@ impl App {
                 "private": self.desktop.private,
                 "portable": profile::is_portable(),
                 "devices": self.desktop.output,
-                "timer": self.desktop.alarm.is_some(),
+                "timer": self.desktop.alarm.is_some() || self.desktop.fading_until.is_some(),
+                "updated": self.desktop.updated,
+                "scrobblers": accounts,
+                "linking": self.desktop.linking,
+                "output": self.desktop.output_device,
             }),
         );
     }
@@ -533,6 +611,7 @@ impl App {
             "equalizer",
             "bands",
             "normalize",
+            "normalizeMode",
             "boost",
             "boostGain",
             "crossfade",
@@ -546,6 +625,10 @@ impl App {
             "dynamic",
             "lyrics",
             "autoLyrics",
+            "lyricsPanel",
+            "scrobble",
+            "stats",
+            "skips",
             "resume",
             "fade",
             "notify",
@@ -656,7 +739,13 @@ impl App {
         let now = Instant::now();
         if self.desktop.alarm.is_some_and(|t| t <= now) {
             self.desktop.alarm = None;
-            self.player_event("fade", json!(self.desktop.number("fade", 10).min(60)));
+            let seconds = self.desktop.number("fade", 10).min(60);
+            self.player_event("fade", json!(seconds));
+            self.desktop.fading_until = Some(now + Duration::from_secs(seconds));
+            self.desktop_settings();
+        }
+        if self.desktop.fading_until.is_some_and(|t| t <= now) {
+            self.desktop.fading_until = None;
             self.desktop_settings();
         }
         if self.desktop.discord_clear_at.is_some_and(|t| t <= now) {
@@ -732,6 +821,7 @@ impl App {
         }
         [
             self.desktop.alarm,
+            self.desktop.fading_until,
             self.desktop.suspend_at,
             self.desktop.discord_clear_at,
             self.desktop.resume_at,
@@ -858,21 +948,12 @@ impl App {
         self.desktop.lyrics_gen += 1;
         let generation = self.desktop.lyrics_gen;
 
-        if let Some(cached) = self.desktop.lyrics_cache.get(&key) {
-            match cached {
-                Some(synced) => {
-                    self.desktop.lyrics_status = "Synced lyrics loaded (LRCLIB cache).".into();
-                    self.player_event("lrc", json!({"text": synced, "auto": true}));
-                }
-                None => {
-                    self.desktop.lyrics_status = "No synced lyrics found on LRCLIB.".into();
-                }
-            }
-            self.settings_event("lyrics", json!(self.desktop.lyrics_status));
+        if let Some(cached) = self.desktop.lyrics_cache.get(&key).cloned() {
+            self.show_lyrics(&cached);
             return;
         }
 
-        self.desktop.lyrics_status = "Looking up synced lyrics on LRCLIB…".into();
+        self.desktop.lyrics_status = "Looking up lyrics on LRCLIB…".into();
         self.settings_event("lyrics", json!(self.desktop.lyrics_status));
         let proxy = self.proxy.clone();
         thread::spawn(move || {
@@ -881,46 +962,216 @@ impl App {
         });
     }
 
+    fn show_lyrics(&mut self, found: &lyrics::LyricsResult) {
+        let (status, text, plain) = match found {
+            lyrics::LyricsResult::Synced(text) => {
+                ("Synced lyrics loaded from LRCLIB.", text, false)
+            }
+            lyrics::LyricsResult::Plain(text) => (
+                "LRCLIB has these lyrics without timing. Use the lyrics panel to read them.",
+                text,
+                true,
+            ),
+            lyrics::LyricsResult::NotFound => ("No lyrics found on LRCLIB.", &String::new(), false),
+        };
+        if !text.is_empty() {
+            self.player_event("lrc", json!({"text": text, "auto": true, "plain": plain}));
+        }
+        self.desktop.lyrics_status = status.into();
+        self.settings_event("lyrics", json!(status));
+    }
+
     pub fn lyrics_loaded(
         &mut self,
         generation: u64,
         key: String,
         result: Result<lyrics::LyricsResult, String>,
     ) {
-        if self.desktop.lyrics_cache.len() >= 64 {
-            self.desktop.lyrics_cache.clear();
-        }
+        let current = generation == self.desktop.lyrics_gen && self.desktop.on("lyrics");
         match result {
-            Ok(lyrics::LyricsResult::Synced(synced)) => {
-                self.desktop.lyrics_cache.insert(key, Some(synced.clone()));
-                if generation == self.desktop.lyrics_gen && self.desktop.on("lyrics") {
-                    self.desktop.lyrics_status = "Synced lyrics loaded from LRCLIB.".into();
-                    self.player_event("lrc", json!({"text": synced, "auto": true}));
-                    self.settings_event("lyrics", json!(self.desktop.lyrics_status));
+            Ok(found) => {
+                if current {
+                    self.show_lyrics(&found);
                 }
-            }
-            Ok(lyrics::LyricsResult::Plain) => {
-                self.desktop.lyrics_cache.insert(key, None);
-                if generation == self.desktop.lyrics_gen {
-                    self.desktop.lyrics_status =
-                        "LRCLIB has plain lyrics only (no timestamps).".into();
-                    self.settings_event("lyrics", json!(self.desktop.lyrics_status));
+                if self.desktop.lyrics_cache.len() >= 64 {
+                    self.desktop.lyrics_cache.clear();
                 }
+                self.desktop.lyrics_cache.insert(key, found);
             }
-            Ok(lyrics::LyricsResult::NotFound) => {
-                self.desktop.lyrics_cache.insert(key, None);
-                if generation == self.desktop.lyrics_gen {
-                    self.desktop.lyrics_status = "No synced lyrics found on LRCLIB.".into();
-                    self.settings_event("lyrics", json!(self.desktop.lyrics_status));
-                }
+            Err(error) if current => {
+                self.desktop.lyrics_status = error;
+                self.settings_event("lyrics", json!(self.desktop.lyrics_status));
             }
-            Err(err) => {
-                if generation == self.desktop.lyrics_gen {
-                    self.desktop.lyrics_status = err;
-                    self.settings_event("lyrics", json!(self.desktop.lyrics_status));
-                }
-            }
+            Err(_) => {}
         }
+    }
+
+    // Listening history and scrobbling
+
+    /// Follows the current song, so that history and scrobbling know when it counts as played.
+    fn follow_listen(&mut self, item: &Value) {
+        let wanted = self.desktop.on("stats") || self.desktop.on("scrobble");
+        if self.desktop.private || !wanted {
+            self.desktop.listen = None;
+            return;
+        }
+        let text = |name: &str| item[name].as_str().unwrap_or_default().to_owned();
+        let song = Song {
+            title: text("title"),
+            artist: text("artist"),
+            album: text("album"),
+            video: text("videoId"),
+            seconds: item["duration"].as_f64().unwrap_or_default(),
+        };
+        if let Some(listen) = &mut self.desktop.listen
+            && listen.song.title == song.title
+            && listen.song.artist == song.artist
+        {
+            // The album often arrives a moment after the title.
+            listen.song.album = song.album;
+            listen.song.video = song.video;
+            return;
+        }
+        self.end_listen();
+        if song.artist.is_empty() {
+            return;
+        }
+        self.scrobble(Job::Started(song.clone()));
+        self.desktop.listen = Some(Listen::new(song, unix_time()));
+    }
+
+    fn advance_listen(&mut self, position: f64, duration: f64) {
+        if self.desktop.listen.as_ref().is_some_and(|listen| listen.repeats_at(position)) {
+            let song = self.desktop.listen.as_ref().map(|listen| listen.song.clone());
+            self.end_listen();
+            self.desktop.listen = song.map(|song| Listen::new(song, unix_time()));
+        }
+        if let Some(listen) = &mut self.desktop.listen
+            && listen.advance(position, duration, Instant::now())
+        {
+            let job = Job::Played(listen.song.clone(), listen.started);
+            self.scrobble(job);
+        }
+    }
+
+    pub fn end_listen(&mut self) {
+        if let Some(listen) = self.desktop.listen.take()
+            && self.desktop.on("stats")
+            && !self.desktop.private
+        {
+            let _ = listen.record(&self.data);
+        }
+    }
+
+    fn scrobble(&mut self, job: Job) {
+        if !self.desktop.on("scrobble") || self.desktop.private {
+            self.desktop.scrobbler = None;
+            return;
+        }
+        let (data, proxy) = (&self.data, &self.proxy);
+        let sender = self.desktop.scrobbler.get_or_insert_with(|| {
+            let (sender, jobs) = std::sync::mpsc::channel();
+            let (data, proxy) = (data.clone(), proxy.clone());
+            thread::spawn(move || scrobble::run(data, jobs, proxy));
+            sender
+        });
+        let _ = sender.send(job);
+    }
+
+    /// Connecting waits for the network, and for Last.fm also for the user.
+    fn connect_account(
+        &mut self,
+        connect: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
+    ) {
+        if self.desktop.linking || self.desktop.private {
+            return;
+        }
+        self.desktop.linking = true;
+        self.desktop.scrobble_status = "Connecting… Approve the request if a page opens.".into();
+        let (data, proxy) = (self.data.clone(), self.proxy.clone());
+        thread::spawn(move || {
+            let (Ok(text) | Err(text)) = connect(&data);
+            let _ = proxy.send_event(UserEvent::Linked(text));
+        });
+    }
+
+    pub fn scrobble_status(&mut self, text: String) {
+        self.desktop.scrobble_status = text;
+        self.settings_event("scrobble", json!(self.desktop.scrobble_status));
+    }
+
+    // Parts that are not music
+
+    fn request_skips(&mut self, item: &Value) {
+        let Some(video) = item["videoId"].as_str() else { return };
+        if self.desktop.private || !self.desktop.on("skips") || video == self.desktop.skips_video {
+            return;
+        }
+        self.desktop.skips_video = video.to_owned();
+        let (video, extras) = (video.to_owned(), self.desktop.on("skipExtras"));
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            if let Ok(found) = skips::lookup(&video, extras) {
+                let _ = proxy.send_event(UserEvent::Skips(video, found));
+            }
+        });
+    }
+
+    pub fn skips_loaded(&self, video: &str, found: &[skips::Segment]) {
+        if self.desktop.on("skips") && video == self.desktop.skips_video {
+            self.player_event("skips", json!({"video": video, "segments": found}));
+        }
+    }
+
+    // Equalizer per output
+
+    fn apply_output_sound(&mut self) {
+        self.desktop.output_device = system::default_output();
+        let Some((id, _)) = &self.desktop.output_device else { return };
+        let saved = &self.desktop.config["eqDevices"][id.as_str()]["bands"];
+        if !self.desktop.on("eqSwitch")
+            || !saved.is_array()
+            || *saved == self.desktop.config["bands"]
+        {
+            return;
+        }
+        self.desktop.config["bands"] = saved.clone();
+        self.store_config();
+        self.push_audio();
+    }
+
+    // Recovery
+
+    /// Brings the page back after its process ended. Returns true when the app should end.
+    pub fn recover(&mut self, browser_lost: bool) -> bool {
+        self.reported(json!({"event": "playing", "value": false}));
+        let url = Some(self.desktop.spot.clone()).filter(|url| !url.is_empty());
+        let url = url.unwrap_or_else(|| HOME.into());
+        if browser_lost {
+            // A browser that fails at once would otherwise restart forever.
+            if self.launched_at.elapsed() < Duration::from_secs(60) {
+                show_error("Microsoft Edge WebView2 stopped working. Start the app again.");
+            } else if let Err(error) =
+                restart(if self.desktop.private { "--private" } else { &url })
+            {
+                show_error(&format!("The app could not restart.\n\n{error}"));
+            }
+            return true;
+        }
+        let now = Instant::now();
+        self.desktop.crashes.retain(|at| now - *at < Duration::from_secs(300));
+        self.desktop.crashes.push(now);
+        if self.desktop.crashes.len() > 3 {
+            show_error(
+                "YouTube Music keeps closing. Restart the app, or clear its cache in Settings.",
+            );
+            return false;
+        }
+        self.desktop.sleeping = false;
+        let _ = self.webview.load_url(&url);
+        self.desktop.status = "YouTube Music stopped working and was reloaded.".into();
+        self.desktop_settings();
+        false
     }
 
     pub fn social_status(&self) {
@@ -930,8 +1181,8 @@ impl App {
         let d = &self.desktop;
         let message = if d.private || !d.on("discord") {
             "Discord sharing is off."
-        } else if !valid_client(&d.config["client"]) {
-            "Enter a valid Discord application ID."
+        } else if discord_client(&d.config).is_none() {
+            "Enter a valid Discord application ID, or leave the field empty."
         } else if !d.playing && !d.discord_paused {
             "Waiting for playback."
         } else if d.track.is_null() {
@@ -963,11 +1214,8 @@ impl App {
             self.social_status();
             return;
         }
-        if !valid_client(&self.desktop.config["client"]) {
-            return;
-        }
+        let Some(id) = discord_client(&self.desktop.config).map(str::to_owned) else { return };
         if self.desktop.rpc.is_none() {
-            let id = self.desktop.config["client"].as_str().unwrap_or_default().to_owned();
             let (tx, rx) = std::sync::mpsc::channel();
             self.desktop.rpc = Some(tx);
             let proxy = self.proxy.clone();
@@ -1010,6 +1258,7 @@ impl App {
                 self.desktop.progress_pos = pos;
                 self.desktop.progress_dur = dur;
                 self.update_taskbar();
+                self.advance_listen(pos, dur);
                 if let Some(w) = &self.desktop.widget {
                     w.update_track(
                         self.desktop.track["title"].as_str().unwrap_or_default(),
@@ -1018,6 +1267,13 @@ impl App {
                         pos,
                         dur,
                     );
+                }
+            }
+            "liked" => {
+                self.desktop.liked = v["value"] == true;
+                self.show_taskbar_buttons(false);
+                if let Some(w) = &self.desktop.widget {
+                    w.set_liked(self.desktop.liked);
                 }
             }
             "playing" => {
@@ -1071,6 +1327,8 @@ impl App {
                 {
                     return;
                 }
+                self.follow_listen(item);
+                self.request_skips(item);
                 if self.desktop.track != *item {
                     self.desktop.track = item.clone();
                     if let Some(w) = &self.desktop.widget {
@@ -1106,11 +1364,14 @@ impl App {
                 self.settings_event("devices", self.desktop.output.clone());
             }
             "info" => self.settings_event("message", v["value"].clone()),
-            "resume" if self.desktop.on("resume") && !self.desktop.private => {
+            "resume" => {
                 if let Some(url) = v["value"].as_str().filter(|u| {
                     u.starts_with("https://music.youtube.com/watch?v=") && u.len() < 512
                 }) {
-                    let _ = fs::write(self.data.join("resume.txt"), url);
+                    self.desktop.spot = url.to_owned();
+                    if self.desktop.on("resume") && !self.desktop.private {
+                        let _ = store::write(&self.data.join("resume.txt"), url.as_bytes());
+                    }
                 }
             }
             _ => {}
@@ -1121,7 +1382,7 @@ impl App {
         let action = v["action"].as_str().unwrap_or("");
         let value = &v["value"];
         match action {
-            "save" if value.is_object() && value.to_string().len() < 24000 => {
+            "save" if value.is_object() && value.to_string().len() < 48000 => {
                 let prev = &self.desktop.config;
                 if prev["startup"].as_bool().unwrap_or(false) != (value["startup"] == true)
                     && !self.desktop.private
@@ -1137,10 +1398,11 @@ impl App {
                 if prev["client"] != value["client"] {
                     self.desktop.rpc = None;
                 }
-                if value["discord"] == true && !valid_client(&value["client"]) {
+                if value["discord"] == true && discord_client(value).is_none() {
                     self.desktop.status =
-                        "Discord needs a numeric application ID (16–21 digits).".into();
-                } else if prev["discord"] == true && !valid_client(&prev["client"]) {
+                        "A Discord application ID has 16–21 digits. Leave it empty to use the built-in one."
+                            .into();
+                } else if prev["discord"] == true && discord_client(prev).is_none() {
                     self.desktop.status.clear();
                 }
                 if prev["cache"] != value["cache"] {
@@ -1172,8 +1434,20 @@ impl App {
                 .any(|key| prev[*key] != value[*key]);
                 let lyrics_changed =
                     prev["lyrics"] != value["lyrics"] || prev["autoLyrics"] != value["autoLyrics"];
-                fs::write(self.data.join("desktop.json"), serde_json::to_vec(value)?)?;
+                let listening_changed = ["stats", "scrobble", "skips", "skipExtras"]
+                    .iter()
+                    .any(|key| prev[*key] != value[*key]);
+                if prev["stats"] == true && value["stats"] != true {
+                    self.end_listen();
+                }
+                store::write(&self.data.join("desktop.json"), value.to_string().as_bytes())?;
                 self.desktop.config = value.clone();
+                if listening_changed {
+                    self.desktop.skips_video.clear();
+                    if !self.desktop.on("scrobble") {
+                        self.desktop.scrobbler = None;
+                    }
+                }
                 if sleep_changed {
                     self.desktop.suspend_at = None;
                     self.sleep_deadline();
@@ -1200,16 +1474,16 @@ impl App {
                     obj.remove("widgetX");
                     obj.remove("widgetY");
                 }
-                let _ = fs::write(
-                    self.data.join("desktop.json"),
-                    serde_json::to_vec(&self.desktop.config)?,
-                );
+                self.store_config();
                 if let Some(w) = &self.desktop.widget {
                     w.reset_position();
                 }
                 self.desktop.status = "Widget position reset.".into();
             }
             "timer" => {
+                if self.desktop.fading_until.take().is_some() {
+                    self.player_event("fade", json!(-1));
+                }
                 self.desktop.alarm = value
                     .as_u64()
                     .filter(|&m| m > 0)
@@ -1227,6 +1501,31 @@ impl App {
                 self.publish_track_state(self.desktop.discord_paused);
             }
             "check" => self.update_app(),
+            "lastfm" => {
+                let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
+                let (key, secret) = (text("key"), text("secret"));
+                self.connect_account(move |data| {
+                    scrobble::connect_lastfm(data, &key, &secret, open_in_browser)
+                });
+            }
+            "listenbrainz" => {
+                let token = value.as_str().unwrap_or_default().to_owned();
+                self.connect_account(move |data| scrobble::connect_listenbrainz(data, &token));
+            }
+            "disconnect" if !self.desktop.private => {
+                scrobble::disconnect(&self.data, value.as_str().unwrap_or_default())?;
+                self.desktop.scrobble_status = "Disconnected.".into();
+            }
+            "stats" => {
+                let days = value.as_u64().unwrap_or(30);
+                let summary = listens::summary(&self.data, unix_time(), days);
+                self.settings_event("stats", summary);
+                return Ok(false);
+            }
+            "clearStats" => {
+                listens::clear(&self.data)?;
+                self.settings_event("stats", listens::summary(&self.data, 0, 0));
+            }
             "scan" => self.scan(),
             "clear" => self.clear_data(value.as_str().unwrap_or("")),
             "metrics" => {
@@ -1260,5 +1559,28 @@ impl App {
         }
         self.desktop_settings();
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discord_uses_the_built_in_application_unless_one_is_set() {
+        assert_eq!(discord_client(&json!({})), Some(DISCORD_APP));
+        assert_eq!(discord_client(&json!({"client": " "})), Some(DISCORD_APP));
+        let own = json!({"client": "12345678901234567"});
+        assert_eq!(discord_client(&own), Some("12345678901234567"));
+        assert_eq!(discord_client(&json!({"client": "not a number"})), None);
+    }
+
+    #[test]
+    fn shortcuts_accept_function_and_arrow_keys() {
+        assert_eq!(key_name(80).as_deref(), Some("P"));
+        assert_eq!(key_name(120).as_deref(), Some("F9"));
+        assert_eq!(key_name(39).as_deref(), Some("Right"));
+        // Escape, Windows and mouse buttons must stay with Windows.
+        assert!([1, 27, 91, 124, 300].iter().all(|&code| key_name(code).is_none()));
     }
 }

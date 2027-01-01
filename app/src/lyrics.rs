@@ -1,53 +1,25 @@
-//! Optional automatic synced lyrics lookup using LRCLIB over native WinHTTP.
+//! Optional automatic lyrics lookup using LRCLIB.
 //! Runs only when the user enables automatic lyrics outside a private session.
+use super::http;
 use serde_json::Value;
-use std::ffi::c_void;
-use windows::{
-    Win32::Networking::WinHttp::*,
-    core::{HSTRING, PCWSTR, w},
-};
 
-const MAX_BYTES: usize = 262_144;
-const USER_AGENT: &str = concat!(
-    "YTMusic-system24/",
-    env!("CARGO_PKG_VERSION"),
-    " (https://github.com/ShadowGrey000/YTMusic-system24)"
-);
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LyricsResult {
     Synced(String),
-    Plain,
+    Plain(String),
     NotFound,
-}
-
-fn encode_component(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for byte in input.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
-            }
-            _ => {
-                out.push('%');
-                out.push(char::from_digit((byte >> 4) as u32, 16).unwrap().to_ascii_uppercase());
-                out.push(char::from_digit((byte & 0xf) as u32, 16).unwrap().to_ascii_uppercase());
-            }
-        }
-    }
-    out
 }
 
 fn query_path(title: &str, artist: &str, album: &str, duration: Option<u64>) -> String {
     let mut path = format!(
         "/api/get?track_name={}&artist_name={}",
-        encode_component(title.trim()),
-        encode_component(artist.trim())
+        http::encode(title.trim()),
+        http::encode(artist.trim())
     );
     let album = album.trim();
     if !album.is_empty() {
         path.push_str("&album_name=");
-        path.push_str(&encode_component(album));
+        path.push_str(&http::encode(album));
     }
     if let Some(secs) = duration.filter(|&d| (1..=86_400).contains(&d)) {
         path.push_str(&format!("&duration={secs}"));
@@ -55,97 +27,92 @@ fn query_path(title: &str, artist: &str, album: &str, duration: Option<u64>) -> 
     path
 }
 
+/// Removes what video titles add to a song's name, such as "(Official Video)" or "feat. X".
+fn plain_title(title: &str) -> String {
+    const EXTRAS: [&str; 10] = [
+        "official",
+        "video",
+        "audio",
+        "lyric",
+        "visualizer",
+        "remaster",
+        "feat.",
+        "ft.",
+        "explicit",
+        "4k",
+    ];
+    let mut out = String::new();
+    let mut rest = title;
+    while let Some(open) = rest.find(['(', '[']) {
+        let Some(length) = rest[open..].find([')', ']']) else { break };
+        let close = open + length + 1;
+        let group = rest[open..close].to_lowercase();
+        let extra = EXTRAS.iter().any(|word| group.contains(word));
+        out.push_str(&rest[..if extra { open } else { close }]);
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.is_empty() { title.trim().to_owned() } else { words }
+}
+
+/// The first of several names, for songs listed under only one of their artists.
+fn main_artist(artist: &str) -> &str {
+    artist.split([',', '&']).next().unwrap_or(artist).trim()
+}
+
+fn from_song(song: &Value) -> LyricsResult {
+    let text = |name: &str| {
+        song[name].as_str().map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
+    };
+    text("syncedLyrics")
+        .map(LyricsResult::Synced)
+        .or_else(|| text("plainLyrics").map(LyricsResult::Plain))
+        .unwrap_or(LyricsResult::NotFound)
+}
+
 fn parse_response(body: &[u8]) -> Result<LyricsResult, String> {
-    let json: Value = serde_json::from_slice(body).map_err(|_| "Invalid lyrics response.")?;
-    if let Some(synced) = json["syncedLyrics"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(LyricsResult::Synced(synced.to_owned()));
-    }
-    if json["plainLyrics"].as_str().is_some_and(|s| !s.trim().is_empty()) {
-        return Ok(LyricsResult::Plain);
-    }
-    Ok(LyricsResult::NotFound)
+    Ok(from_song(&serde_json::from_slice(body).map_err(|_| "Invalid lyrics response.")?))
 }
 
-struct Handle(*mut c_void);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                let _ = WinHttpCloseHandle(self.0);
-            }
-        }
-    }
+/// Picks the closest version in length. Timed lyrics of a longer or shorter version drift, so
+/// more than three seconds apart only their words are used.
+fn best_match(body: &[u8], title: &str, duration: Option<u64>) -> Result<LyricsResult, String> {
+    let songs: Value = serde_json::from_slice(body).map_err(|_| "Invalid lyrics response.")?;
+    let wanted = plain_title(title).to_lowercase();
+    let apart = |song: &Value| {
+        duration.map_or(0.0, |d| (song["duration"].as_f64().unwrap_or(f64::MAX) - d as f64).abs())
+    };
+    let mut close: Vec<&Value> = songs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|song| {
+            song["trackName"]
+                .as_str()
+                .is_some_and(|name| plain_title(name).to_lowercase() == wanted)
+        })
+        .collect();
+    close.sort_by(|a, b| apart(a).total_cmp(&apart(b)));
+    let synced = close
+        .iter()
+        .filter(|song| duration.is_some() && apart(song) <= 3.0)
+        .map(|song| from_song(song))
+        .find(|lyrics| matches!(lyrics, LyricsResult::Synced(_)));
+    let plain = || {
+        close.iter().find_map(|song| {
+            let text = song["plainLyrics"].as_str()?.trim();
+            (!text.is_empty()).then(|| LyricsResult::Plain(text.to_owned()))
+        })
+    };
+    Ok(synced.or_else(plain).unwrap_or(LyricsResult::NotFound))
 }
 
-fn fetch_path(path: &str) -> Result<(u32, Vec<u8>), String> {
-    unsafe {
-        let session = Handle(WinHttpOpen(
-            &HSTRING::from(USER_AGENT),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ));
-        if session.0.is_null() {
-            return Err("Could not open HTTP session.".into());
-        }
-        let _ = WinHttpSetTimeouts(session.0, 5_000, 5_000, 5_000, 6_000);
-        let connect = Handle(WinHttpConnect(session.0, w!("lrclib.net"), 443, 0));
-        if connect.0.is_null() {
-            return Err("Could not connect to LRCLIB.".into());
-        }
-        let request = Handle(WinHttpOpenRequest(
-            connect.0,
-            w!("GET"),
-            &HSTRING::from(path),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ));
-        if request.0.is_null() {
-            return Err("Could not prepare LRCLIB request.".into());
-        }
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)
-            .map_err(|_| "Could not reach LRCLIB.")?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut())
-            .map_err(|_| "LRCLIB did not respond.")?;
-
-        let mut status = 0u32;
-        let mut status_len = size_of::<u32>() as u32;
-        WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&mut status as *mut u32).cast()),
-            &mut status_len,
-            std::ptr::null_mut(),
-        )
-        .map_err(|_| "Could not read LRCLIB status.")?;
-
-        let mut data = Vec::new();
-        loop {
-            let mut avail = 0u32;
-            WinHttpQueryDataAvailable(request.0, &mut avail)
-                .map_err(|_| "Error reading LRCLIB response.")?;
-            if avail == 0 {
-                break;
-            }
-            let take = (avail as usize).min(MAX_BYTES.saturating_sub(data.len()));
-            if take == 0 {
-                break;
-            }
-            let start = data.len();
-            data.resize(start + take, 0);
-            let mut read = 0u32;
-            WinHttpReadData(request.0, data[start..].as_mut_ptr().cast(), take as u32, &mut read)
-                .map_err(|_| "Error reading LRCLIB data.")?;
-            data.truncate(start + read as usize);
-            if read == 0 || data.len() >= MAX_BYTES {
-                break;
-            }
-        }
-        Ok((status, data))
+fn fetch(path: &str) -> Result<Option<Vec<u8>>, String> {
+    match http::get("lrclib.net", path)? {
+        (200, body) => Ok(Some(body)),
+        (404, _) => Ok(None),
+        (status, _) => Err(format!("LRCLIB returned HTTP {status}.")),
     }
 }
 
@@ -158,28 +125,50 @@ pub fn lookup(
     if title.trim().is_empty() || artist.trim().is_empty() {
         return Ok(LyricsResult::NotFound);
     }
-    let path = query_path(title, artist, album, duration);
-    let (status, body) = fetch_path(&path)?;
-    if status == 404 {
-        // Retry once without album when YouTube Music's album metadata differs from LRCLIB.
-        if !album.trim().is_empty() {
-            let fallback = query_path(title, artist, "", duration);
-            let (code, body) = fetch_path(&fallback)?;
-            if code == 200 {
-                return parse_response(&body);
-            }
-        }
-        return Ok(LyricsResult::NotFound);
+    let exact = match fetch(&query_path(title, artist, album, duration))? {
+        Some(body) => parse_response(&body)?,
+        None => LyricsResult::NotFound,
+    };
+    if matches!(exact, LyricsResult::Synced(_)) {
+        return Ok(exact);
     }
-    if status != 200 {
-        return Err(format!("LRCLIB returned HTTP {status}."));
-    }
-    parse_response(&body)
+    let search = format!(
+        "/api/search?track_name={}&artist_name={}",
+        http::encode(&plain_title(title)),
+        http::encode(main_artist(artist))
+    );
+    let found = match fetch(&search)? {
+        Some(body) => best_match(&body, title, duration)?,
+        None => LyricsResult::NotFound,
+    };
+    Ok(if matches!(found, LyricsResult::NotFound) { exact } else { found })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_video_titles_but_keeps_real_names() {
+        assert_eq!(plain_title("Song (Official Video) [4K]"), "Song");
+        assert_eq!(plain_title("Song (feat. Someone)"), "Song");
+        assert_eq!(plain_title("(I Can't Get No) Satisfaction"), "(I Can't Get No) Satisfaction");
+        assert_eq!(plain_title("(Official Video)"), "(Official Video)");
+        assert_eq!(plain_title("Odd (title"), "Odd (title");
+        assert_eq!(main_artist("One, Two & Three"), "One");
+    }
+
+    #[test]
+    fn search_prefers_the_same_version() {
+        let body = br#"[
+            {"trackName":"Song","duration":260,"syncedLyrics":"[00:01.00]Live","plainLyrics":"Live words"},
+            {"trackName":"Other","duration":200,"syncedLyrics":"[00:01.00]Wrong"},
+            {"trackName":"Song","duration":201.4,"syncedLyrics":"[00:01.00]Right","plainLyrics":"Right"}]"#;
+        let found = |duration| best_match(body, "Song (Official Audio)", duration).unwrap();
+        assert_eq!(found(Some(200)), LyricsResult::Synced("[00:01.00]Right".into()));
+        assert_eq!(found(Some(300)), LyricsResult::Plain("Live words".into()));
+        assert_eq!(best_match(body, "Missing", Some(200)).unwrap(), LyricsResult::NotFound);
+    }
 
     #[test]
     fn encodes_query_safely() {
@@ -200,7 +189,7 @@ mod tests {
         );
         assert_eq!(
             parse_response(br#"{"syncedLyrics":null,"plainLyrics":"Hello"}"#).unwrap(),
-            LyricsResult::Plain
+            LyricsResult::Plain("Hello".into())
         );
         assert_eq!(parse_response(br#"{"instrumental":true}"#).unwrap(), LyricsResult::NotFound);
         assert!(parse_response(b"not json").is_err());

@@ -53,15 +53,42 @@ jobs:
           for file in "$app" "$extension"; do
             grep -Fq "/releases/download/$tag/$file" README.md
           done
-          grep -Fq "$(cut -d' ' -f1 "dist/$extension.sha256")" README.md
           awk -v heading="## ${tag#v}" '/^## / {active=($0==heading); next} active' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md
           cat >> notes.md <<EOF
 
           ## One command
-          In PowerShell, choose the Windows app, the browser extension or both. The command checks the latest release and installs it. Run it again to update.
+          On Windows, choose the app, the browser extension or both. The command checks the latest release and installs it. Run it again to update. Your settings are kept.
 
-              irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+          **Windows (PowerShell)**
+
+          \`\`\`powershell
+          irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+          \`\`\`
+
+          **macOS and Linux (extension only)**
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh
+          \`\`\`
+
+          For the extension, enable **Developer mode** on your browser’s extensions page, then choose **Load unpacked** and select the \`YTMusic-system24\` folder in your home folder.
+
+          ### Uninstall
+
+          **Windows (PowerShell)** — Quit the app first. This removes the app and extension folder. Your app settings and sign-in stay in place.
+
+          \`\`\`powershell
+          & ([scriptblock]::Create((irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1))) -Uninstall
+          \`\`\`
+
+          **macOS and Linux (extension only)**
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh -s -- --uninstall
+          \`\`\`
+
+          If you loaded the extension, click **Remove** on its card in \`chrome://extensions\` or \`edge://extensions\`.
 
           ## Windows app
           [Download the Windows x64 ZIP]($base/releases/download/$tag/$app). Extract it and run **ytmusic-system24.exe**. The theme is built in. Requires Microsoft Edge WebView2.

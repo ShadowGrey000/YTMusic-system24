@@ -2,7 +2,7 @@
 
 A Windows app written in Rust for YouTube Music with an always-on-top mini player, tray controls and the system24 theme built in. You can also use the theme in Chrome or Edge with the separate browser extension.
 
-**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-App-Windows-x64-v2.5.0.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-Extension-v2.5.0.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24/releases/tag/v2.5.0)
+**[Download the Windows app · x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.6.0/YTMusic-system24-App-Windows-x64-v2.6.0.zip)** · [Browser extension · ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.6.0/YTMusic-system24-Extension-v2.6.0.zip) · [Release notes and checksums](https://github.com/ShadowGrey000/YTMusic-system24/releases/tag/v2.6.0)
 
 ![YT Music on Windows with the mini player and theme shortcuts in the top bar](docs/app.webp)
 
@@ -13,11 +13,11 @@ A Windows app written in Rust for YouTube Music with an always-on-top mini playe
 The experimental Windows app is written in **Rust**. It uses **Microsoft Edge WebView2** to display YouTube Music in its own window. It keeps its own sign-in and preferences. **You only need the app ZIP.**
 
 - **Player:** mini player layouts, compact mode, accent from album art, sleep timer
-- **Sound:** 10-band equalizer, volume booster, crossfade, visualizer, floating lyrics
-- **Desktop:** desktop widget, taskbar progress, global shortcuts, Discord Rich Presence, track notifications, updates from inside the app
+- **Sound:** 10-band equalizer with presets for each output, loudness matching, volume booster, visualizer, lyrics panel
+- **Desktop:** desktop widget, taskbar buttons and progress, global shortcuts, Discord Rich Presence, scrobbling to Last.fm and ListenBrainz, listening history, updates from inside the app
 - **Profiles:** several accounts, portable mode, private sessions, gaming and battery modes
 
-The extras that use more memory, CPU or network are off until you turn them on. The [settings guide](docs/settings.md) explains each one, including how to set up Discord.
+The extras that use more memory, CPU or network are off until you turn them on. The [settings guide](docs/settings.md) explains each one.
 
 ### One command
 
@@ -58,11 +58,11 @@ If you loaded the extension, click **Remove** on its card in `chrome://extension
 
 ### Manual download
 
-1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-App-Windows-x64-v2.5.0.zip) and choose **Extract All**.
+1. [Download the Windows x64 ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.6.0/YTMusic-system24-App-Windows-x64-v2.6.0.zip) and choose **Extract All**.
 2. Open the extracted folder and run **`ytmusic-system24.exe`**. Sign in to YouTube Music if you want to use your library.
 3. Click **[Settings]** or press **Ctrl+,** to open app and theme settings. Choose **HUD** and the **Cyan** accent for the animated look, or keep **Classic** for flat panels.
 
-To verify the ZIP, run `Get-FileHash .\YTMusic-system24-App-Windows-x64-v2.5.0.zip` in PowerShell from the download folder. Compare the result with the matching `.zip.sha256` file on the release page before running the EXE.
+To verify the ZIP, run `Get-FileHash .\YTMusic-system24-App-Windows-x64-v2.6.0.zip` in PowerShell from the download folder. Compare the result with the matching `.zip.sha256` file on the release page before running the EXE.
 
 ### Mini player and tray
 
@@ -74,7 +74,7 @@ Press **Ctrl+M** or click **[mini]** to switch to the mini player. Drag it into 
 
 ### Settings window
 
-<img src="docs/app-settings.webp" alt="Settings window with the Desktop tab open, showing search, taskbar progress, smart resume and Discord options" width="450">
+<img src="docs/app-settings.webp" alt="Settings window with the Desktop tab open, showing search, taskbar progress, smart resume, listening history and scrobbling" width="450">
 
 Press **Ctrl+,** to open settings and **Ctrl+F** to search all five tabs.
 
@@ -107,6 +107,8 @@ Press **Win+R**, paste `%LOCALAPPDATA%\YTMusic-system24` and press **Enter** to 
 | --- | --- |
 | `browser\` in the active folder | WebView2 profile, sign-in cookies, theme preferences and cache |
 | `state.txt` and `desktop.json` in the active folder | App options and window size |
+| `history.jsonl` in the active folder | Listening history, present only after you turn it on |
+| `scrobble.dat` and `scrobbles.json` in the active folder | Encrypted Last.fm and ListenBrainz accounts, and songs waiting to be sent |
 | `resume.txt` in the active folder | Last song and position, present only when **Resume last song and playlist** is on |
 | `accounts\` in the default folder | Named profiles, each with its own sign-in |
 | `profile.txt` in the default folder | Active custom path, present only when a custom profile is selected |
@@ -122,7 +124,7 @@ Keep both folders private. Avoid shared or cloud-synced locations. Sign-in may n
 
 ### Update or remove the app
 
-Open **[Settings] → Desktop → Startup & updates → Check and install now**. The app checks the download, replaces the EXE and keeps the old one beside it as a `.bak` file. Restart to finish. Coming from v2.4.0 or older, download the new version once by hand.
+Open **[Settings] → Desktop → Startup & updates → Check and install now**. The app checks the download, replaces the EXE and keeps the previous one beside it as a `.bak` file. Restart to finish. Coming from v2.4.0 or older, download the new version once by hand.
 
 To update by hand, choose **Quit** from the tray before replacing the EXE. The new copy uses your selected profile automatically.
 
@@ -132,7 +134,7 @@ To uninstall, turn off **Start in tray with Windows** if you enabled it, then qu
 
 Choose **Browser extension** in the [install command](#one-command) or download the ZIP below if you listen in a Chrome or Edge tab. It includes the same theme, layout controls and Media-only view. The mini player, Windows tray controls and ad blocker are exclusive to the app.
 
-1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.5.0/YTMusic-system24-Extension-v2.5.0.zip) and extract it to a folder you will keep.
+1. [Download the extension ZIP](https://github.com/ShadowGrey000/YTMusic-system24/releases/download/v2.6.0/YTMusic-system24-Extension-v2.6.0.zip) and extract it to a folder you will keep.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder containing `manifest.json`. From a source checkout, select [`extension/`](extension/) instead.
 4. Refresh YouTube Music. Click the extension’s toolbar icon to change settings across open YouTube Music tabs.
@@ -219,7 +221,15 @@ An illuminated grid, moving light beams, bracketed panels and a cursor with a li
 
 ## Privacy
 
-The app loads YouTube Music and Google sign-in through WebView2. Its local profile is separate from your regular browser. Discord sharing, automatic lyrics and update checks are off by default. When you turn them on, the app sends the current song to your Discord client, sends the song’s title, artist, album and length to [lrclib.net](https://lrclib.net), or contacts GitHub. See [Security](SECURITY.md) for both versions’ permissions and reporting instructions.
+The app loads YouTube Music and Google sign-in through WebView2. Its local profile is separate from your regular browser. Everything below is off until you turn it on:
+
+- **Discord** — the current song goes to your Discord client.
+- **Automatic lyrics** — the title, artist, album and length go to [lrclib.net](https://lrclib.net).
+- **Scrobbling** — played songs go to the Last.fm or ListenBrainz account you connect.
+- **Skip parts without music** — four characters of a hash of the video ID go to [sponsor.ajay.app](https://sponsor.ajay.app).
+- **Updates** — the app contacts GitHub.
+
+The listening history stays on your PC. See [Security](SECURITY.md) for both versions’ permissions and reporting instructions.
 
 The extension runs only on `https://music.youtube.com/*`. The only permission is `storage` (`chrome.storage.local`) for saving appearance and layout preferences on this device. There is no background service worker, `host_permissions`, analytics, remote styles, external scripts, font downloads, account access, or browsing-history permission. The extension makes no network requests, and external popup links open only when clicked with `rel="noopener noreferrer"`.
 
@@ -252,10 +262,14 @@ Run `node scripts/verify.mjs` and `node scripts/desktop.mjs` from the repository
 
 YouTube Music's signed-out live component structure and panel markup were inspected during development. Full visual verification across every signed-in Library view and active playback state depends on live usage in Chrome/Edge. YouTube Music can change its markup over time, which may require selector updates. Firefox packaging is not currently included.
 
+### Check the live site
+
+`node scripts/site-check.mjs` opens YouTube Music signed out in Chrome or Edge and checks that the buttons and data both versions use still exist. It needs Node 22 or newer. GitHub also runs it every Monday.
+
 See [release instructions](docs/releasing.md), [version history](CHANGELOG.md) and [security policy](SECURITY.md).
 
 ## License
 
 Copyright © 2026 ShadowGrey000. All Rights Reserved. Free for personal, non-commercial use. See [LICENSE](LICENSE) for details.
 
-Inspired by [refact0r/system24](https://github.com/refact0r/system24) (MIT). No upstream stylesheet code is bundled. This project is independent of YouTube, Google and the original system24 author.
+Inspired by [refact0r/system24](https://github.com/refact0r/system24) (MIT). No upstream stylesheet code is bundled. Skipping uses [SponsorBlock](https://sponsor.ajay.app) data under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). This project is independent of YouTube, Google and the original system24 author.

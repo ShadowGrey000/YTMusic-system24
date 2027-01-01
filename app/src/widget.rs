@@ -31,6 +31,7 @@ struct WidgetState {
     artist: String,
     time_text: String,
     playing: bool,
+    liked: bool,
     progress: f32,
     accent: u32,
     click_through: bool,
@@ -43,16 +44,17 @@ impl WidgetState {
         (v as f32 * self.scale).round() as i32
     }
 
-    fn button_rects(&self, w: i32, h: i32) -> [RECT; 4] {
+    fn button_rects(&self, w: i32, h: i32) -> [RECT; 5] {
         let bw = self.px(28);
         let bh = self.px(22);
         let pad = self.px(8);
         let top_y = self.px(6);
         let bot_y = h - bh - self.px(10);
-        // [prev, play/pause, next, close]
+        // [prev, play/pause, next, close, like]
         let next_x = w - pad - bw;
         let play_x = next_x - bw - self.px(3);
         let prev_x = play_x - bw - self.px(3);
+        let like_x = prev_x - bw - self.px(3);
         let close_w = self.px(24);
         let close_h = self.px(20);
         [
@@ -60,6 +62,7 @@ impl WidgetState {
             RECT { left: play_x, top: bot_y, right: play_x + bw, bottom: bot_y + bh },
             RECT { left: next_x, top: bot_y, right: next_x + bw, bottom: bot_y + bh },
             RECT { left: w - pad - close_w, top: top_y, right: w - pad, bottom: top_y + close_h },
+            RECT { left: like_x, top: bot_y, right: like_x + bw, bottom: bot_y + bh },
         ]
     }
 
@@ -103,6 +106,7 @@ impl DesktopWidget {
                 artist: "YT Music // system24".into(),
                 time_text: String::new(),
                 playing: false,
+                liked: false,
                 progress: 0.0,
                 accent: 0x0045_45ff, // #ff4545 in BGR COLORREF
                 click_through: cfg.click_through,
@@ -235,6 +239,16 @@ impl DesktopWidget {
             st.playing = playing;
             st.progress = next_prog;
             let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
+    pub fn set_liked(&self, liked: bool) {
+        unsafe {
+            let st = &mut *self.state;
+            if st.liked != liked {
+                st.liked = liked;
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
         }
     }
 
@@ -386,7 +400,7 @@ unsafe fn paint(hwnd: HWND, st: &WidgetState) {
             let mut time_rc = RECT {
                 left: left_x,
                 top: h - st.px(28),
-                right: if st.click_through { w - st.px(12) } else { w - st.px(110) },
+                right: if st.click_through { w - st.px(12) } else { w - st.px(141) },
                 bottom: h - st.px(9),
             };
             let mut time_u16: Vec<u16> = status_label.encode_utf16().collect();
@@ -400,7 +414,7 @@ unsafe fn paint(hwnd: HWND, st: &WidgetState) {
 
         // Interactive text buttons when not click-through
         if !st.click_through {
-            let labels = ["|<", if st.playing { "||" } else { ">" }, ">|", "x"];
+            let labels = ["|<", if st.playing { "||" } else { ">" }, ">|", "x", "\u{2665}"];
             let rects = st.button_rects(w, h);
             let hover_bg = CreateSolidBrush(COLORREF(0x001f_1f1f));
             for (idx, mut r) in rects.into_iter().enumerate() {
@@ -411,7 +425,8 @@ unsafe fn paint(hwnd: HWND, st: &WidgetState) {
                     let _ = SetTextColor(mem, COLORREF(st.accent));
                 } else {
                     let _ = FrameRect(mem, &r, border);
-                    let _ = SetTextColor(mem, COLORREF(0x00cf_cfcf));
+                    let on = idx == 4 && st.liked;
+                    let _ = SetTextColor(mem, COLORREF(if on { st.accent } else { 0x00cf_cfcf }));
                 }
                 let mut u16_label: Vec<u16> = labels[idx].encode_utf16().collect();
                 DrawTextW(
@@ -516,6 +531,9 @@ unsafe extern "system" fn wnd_proc(
                     }
                     3 => {
                         let _ = st.proxy.send_event(UserEvent::Command(Command::Widget));
+                    }
+                    4 => {
+                        let _ = st.proxy.send_event(UserEvent::Command(Command::Page("like")));
                     }
                     _ => {}
                 }

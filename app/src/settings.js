@@ -133,6 +133,10 @@ addEventListener("DOMContentLoaded", () => {
     #desktop input[type=number]{width:90px}
     #desktop input[type=file]{width:100%;height:auto;margin:8px 0}
     #desktop input[type=text]{min-width:0;width:230px;max-width:100%}
+    #desktop input[type=password]{appearance:none;min-width:0;width:230px;max-width:100%;height:36px;padding:5px 8px;border:1px solid #393939;background:#141414;color:#e8e8e8;font:inherit;cursor:text}
+    #desktop input[type=password]:focus-visible{outline:none;border-color:var(--p24-accent)}
+    #desktop .presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-block:10px}
+    #desktop .presets button{margin:0}
     #desktop .row{gap:7px}
     #desktop output{min-width:36px;text-align:right}
     #desktop .eq{display:grid;grid-template-columns:5em minmax(0,1fr) 4em;gap:6px;margin-block:6px}
@@ -185,9 +189,9 @@ addEventListener("DOMContentLoaded", () => {
   field(startup,"resume","Resume last song and playlist");
   startup.append(el("p","Saves the watch link and playback position every 15 seconds. YouTube controls whether playback starts automatically."));
   field(startup,"updates","Install updates on launch");
-  startup.append(el("p","Downloads the latest official Windows ZIP from GitHub, verifies its digest and keeps a backup beside the EXE. Restart to finish."));
+  startup.append(el("p","Downloads the latest official Windows ZIP from GitHub, verifies its digest and keeps the previous version beside the EXE. Restart to finish."));
   button(startup,"Check and install now",()=>send("check"));
-  button(startup,"Restart app",()=>window.ipc.postMessage("restart"));
+  const restartNow=button(startup,"Restart app",()=>window.ipc.postMessage("restart"));
 
   const appearance=section("window & mini player");
   field(appearance,"compact","Compact layout");
@@ -215,7 +219,9 @@ addEventListener("DOMContentLoaded", () => {
   addEventListener("m24-devices",e=>devices(e.detail));
   button(audio,"Find available outputs",()=>send("devices"));
   audio.append(el("p","Available outputs depend on WebView2 permissions. Use Windows Volume Mixer if the device is missing."));
-  field(audio,"normalize","Normalize volume (live compressor)");
+  field(audio,"normalize","Normalize volume");
+  field(audio,"normalizeMode","Normalization method","track",[["track","Match each song's loudness"],["live","Live compressor"]]);
+  audio.append(el("p","Matching uses YouTube’s own loudness measurement and keeps the dynamics of the song. The compressor evens out loud and quiet parts within it."));
   field(audio,"boost","Volume booster (with clipping limiter)");
   const boostRow=el("label","Boost level"),boostSlider=el("input"),boostOut=el("output");
   Object.assign(boostSlider,{type:"range",min:100,max:250,step:5});
@@ -225,11 +231,11 @@ addEventListener("DOMContentLoaded", () => {
   boostSlider.onchange=()=>{prefs.boostGain=+boostSlider.value;save();};
   boostRow.append(boostSlider,boostOut);
   audio.append(boostRow,el("p","Boosts quiet songs up to 250% through a built-in brickwall limiter to prevent harsh clipping."));
-  field(audio,"crossfade","Smooth crossfade between tracks");
-  field(audio,"crossfadeSec","Crossfade duration (s)",4,null,1,12);
-  audio.append(el("p","Gently fades out the end of each song and fades in the next. Off by default."));
+  field(audio,"crossfade","Fade between tracks");
+  field(audio,"crossfadeSec","Fade duration (s)",4,null,1,12);
+  audio.append(el("p","Fades out the end of each song, then fades in the next. The songs do not overlap."));
   field(audio,"equalizer","10-band equalizer");
-  audio.append(el("p","These effects use Web Audio. If a track becomes silent, disable audio effects and restart."));
+  audio.append(el("p","A limiter prevents distortion when bands are raised. These effects use Web Audio. If a track becomes silent, disable audio effects and restart."));
   const profiles={Flat:[0,0,0,0,0,0,0,0,0,0],Bass:[5,4,3,1,0,-1,0,0,0,0],Voice:[-3,-2,-1,0,2,3,3,2,0,-1],Bright:[-1,-1,0,0,0,1,2,3,3,2]};
   for(const [name,bands] of Object.entries(profiles))button(audio,name,()=>{prefs.bands=[...bands];save();});
   [32,64,125,250,500,"1k","2k","4k","8k","16k"].forEach((hz,i)=>{
@@ -240,6 +246,58 @@ addEventListener("DOMContentLoaded", () => {
     slider.onchange=()=>{prefs.bands[i]=+slider.value;save();};
     row.append(slider,db); audio.append(row);
   });
+
+  // The user's own presets, and a sound for each output.
+  const presetRow=el("div"), presetName=el("input"), presetList=el("select");
+  Object.assign(presetName,{type:"text",maxLength:32,placeholder:"Preset name"});
+  presetName.setAttribute("aria-label","Preset name");
+  presetList.setAttribute("aria-label","Saved presets");
+  presetRow.className="presets";
+  presetRow.append(presetList);
+  const removePreset=button(presetRow,"Delete preset",()=>{
+    delete prefs.eqPresets[presetList.value];
+    save();
+  });
+  presetRow.append(presetName);
+  button(presetRow,"Save preset",()=>{
+    const name=presetName.value.trim();
+    if(!name || Object.keys(prefs.eqPresets).length>=40)return;
+    prefs.eqPresets[name]=[...prefs.bands];
+    presetName.value="";
+    save();
+    fillPresets(name);
+  });
+  function fillPresets(selected=""){
+    presetList.length=0;
+    presetList.add(new Option("Saved presets",""));
+    for(const name of Object.keys(prefs.eqPresets).sort())presetList.add(new Option(name,name));
+    presetList.value=selected;
+    removePreset.disabled=!presetList.value;
+  }
+  presetList.onchange=()=>{
+    const bands=prefs.eqPresets[presetList.value];
+    removePreset.disabled=!bands;
+    if(bands){prefs.bands=[...bands];save();}
+  };
+  bindings.push(()=>fillPresets(Object.hasOwn(prefs.eqPresets,presetList.value) ? presetList.value : ""));
+  audio.append(presetRow);
+
+  let output;
+  field(audio,"eqSwitch","Change the equalizer with the output");
+  const outputNote=el("p");
+  outputNote.setAttribute("role","status");
+  audio.append(outputNote);
+  const keepSound=button(audio,"Use these bands for this output",()=>{
+    prefs.eqDevices[output[0]]={name:output[1],bands:[...prefs.bands]};
+    prefs.eqSwitch=true;
+    save();
+  });
+  const dropSound=button(audio,"Forget this output",()=>{delete prefs.eqDevices[output[0]];save();});
+  function showOutput(){
+    const saved=!!(output && prefs.eqDevices[output[0]]);
+    outputNote.textContent=output ? "Windows output: "+output[1]+(saved ? " · has its own sound" : "") : "No output found.";
+    keepSound.disabled=!output;dropSound.disabled=!saved;
+  }
 
   const viz=section("audio visualizer");
   field(viz,"visualizer","System24 spectrum visualizer");
@@ -263,6 +321,8 @@ addEventListener("DOMContentLoaded", () => {
   lyricStatus.setAttribute("role","status");
   lyrics.append(lyricStatus);
   addEventListener("m24-lyrics",e=>lyricStatus.textContent=e.detail);
+  field(lyrics,"lyricsPanel","Show all lyrics in a side panel");
+  lyrics.append(el("p","Click a line to play from there. Open and close the panel with [lyrics] in the top bar."));
   field(lyrics,"lyricOffset","Timing adjustment (s)",0,null,-30,30);
   lyrics.append(el("p","Open the song’s Lyrics tab, enable LRCLIB lookup (sends title, artist, album and duration to lrclib.net outside private mode), or load a timed .lrc file for this song."));
   const file=el("input");
@@ -281,6 +341,76 @@ addEventListener("DOMContentLoaded", () => {
   field(integration,"smartResume","Smart resume after sleep or headphone reconnect");
   integration.append(el("p","Uses native Windows taskbar, power and Core Audio callbacks with zero background polling."));
 
+  const parts=section("skip parts without music");
+  field(parts,"skips","Skip parts without music in videos");
+  field(parts,"skipExtras","Also skip sponsors, self-promotion and reminders");
+  parts.append(el("p","Uses the community data of SponsorBlock (sponsor.ajay.app, CC BY-NC-SA 4.0). Only the first four characters of a hash of the video ID are sent. Going back into a skipped part plays it."));
+
+  // Listening history and scrobbling.
+  const history=section("listening history");
+  field(history,"stats","Keep a listening history on this PC");
+  history.append(el("p","A song counts after half of it or four minutes, and is added when it ends. Nothing is uploaded. Private sessions are never recorded."));
+  const period=el("select"), periodRow=el("label","Period"), totals=el("p"), charts=el("div");
+  periodRow.className="row";
+  for(const [days,label] of [[7,"7 days"],[30,"30 days"],[365,"12 months"],[0,"All time"]])period.add(new Option(label,days));
+  period.value="30";
+  periodRow.append(period);
+  totals.setAttribute("role","status");
+  const loadStats=()=>{if(history.open)send("stats",+period.value);};
+  period.onchange=loadStats;
+  history.ontoggle=loadStats;
+  history.append(periodRow,totals,charts);
+  function chart(title,rows){
+    const list=el("ol");
+    for(const [name,by,plays,minutes] of rows)
+      list.append(el("li",name+(by?" · "+by:"")+" — "+plays+(plays===1?" play, ":" plays, ")+minutes+" min"));
+    return [el("p",title),list];
+  }
+  addEventListener("m24-stats",e=>{
+    const {plays,minutes,songs,artists}=e.detail;
+    totals.textContent=plays ? plays+(plays===1?" play · ":" plays · ")+(minutes<60 ? minutes+" min" : (minutes/60).toFixed(1)+" hours") : "Nothing recorded in this period.";
+    charts.replaceChildren(...(plays ? [...chart("Top songs",songs),...chart("Top artists",artists)] : []));
+  });
+  button(history,"Refresh",loadStats);
+  button(history,"Delete history",()=>{if(confirm("Delete the listening history of this profile? This cannot be undone."))send("clearStats");});
+
+  const scrobbling=section("scrobbling");
+  field(scrobbling,"scrobble","Send played songs to connected accounts");
+  const scrobbleNote=el("p");
+  scrobbleNote.setAttribute("role","status");
+  scrobbling.append(scrobbleNote);
+  addEventListener("m24-scrobble",e=>scrobbleNote.textContent=e.detail);
+  const connects=[];
+  function account(service,title,help,url,inputs,value){
+    const state=el("p"), link=el("a","Open the page for this");
+    Object.assign(link,{href:url,target:"_blank",rel:"noopener noreferrer"});
+    const helpText=el("p",help+" ");
+    helpText.append(link);
+    const boxes=inputs.map(label=>{
+      const row=el("label",label), input=el("input");
+      row.className="row";
+      Object.assign(input,{type:"password",autocomplete:"off",maxLength:64});
+      row.append(input);
+      return [row,input];
+    });
+    scrobbling.append(state,helpText,...boxes.map(([row])=>row));
+    const connect=button(scrobbling,"Connect "+title,()=>{
+      send(service,value(boxes.map(([,input])=>input.value.trim())));
+      for(const [,input] of boxes)input.value="";
+    });
+    const disconnect=button(scrobbling,"Disconnect "+title,()=>send("disconnect",service));
+    connects.push((users,linking)=>{
+      const user=users?.[service];
+      state.textContent=title+": "+(user ? "connected as "+user : "not connected");
+      for(const node of [helpText,connect,...boxes.map(([row])=>row)])node.hidden=!!user;
+      connect.disabled=linking;
+      disconnect.hidden=!user;
+    });
+  }
+  account("listenbrainz","ListenBrainz","Paste your user token from ListenBrainz.","https://listenbrainz.org/settings/",["User token"],([token])=>token);
+  account("lastfm","Last.fm","Create a free API account, then paste its key and shared secret. Your browser asks you to approve the connection.","https://www.last.fm/api/account/create",["API key","Shared secret"],([key,secret])=>({key,secret}));
+  scrobbling.append(el("p","Tokens are encrypted for your Windows account. Songs that cannot be sent wait on this PC until the next one. Private sessions are never sent."));
+
   const widgetSec=section("desktop widget");
   field(widgetSec,"widget","Show floating desktop widget");
   field(widgetSec,"widgetOpacity","Widget opacity (%)",85,null,25,100);
@@ -292,7 +422,7 @@ addEventListener("DOMContentLoaded", () => {
   const social=section("notifications & Discord");
   field(social,"notify","Windows track notifications");
   field(social,"discord","Discord Rich Presence");
-  field(social,"client","Discord application ID","",null,0,0,"16–21 digit Application ID",40);
+  field(social,"client","Own Discord application ID","",null,0,0,"Built-in",40);
   field(social,"discordMode","Discord activity type","listening",[["listening","Listening"],["playing","Playing"]]);
   field(social,"discordArtwork","Show cover art on Discord",true);
   field(social,"discordProgress","Show song progress on Discord",true);
@@ -316,14 +446,18 @@ addEventListener("DOMContentLoaded", () => {
   social.append(el("p","Templates support {title}, {artist} and {album}. If Discord accepts the song but your profile looks blank, check your other active cards or try Playing."));
   const retry=button(social,"Reconnect Discord",()=>send("reconnect"));
   bindings.push(()=>{retry.disabled=!prefs.discord;});
-  social.append(el("p","Enter your Discord developer application’s numeric ID. Never enter a token or client secret."));
+  social.append(el("p","The built-in application shows as YT Music. To use another name, enter the numeric ID of your own Discord application. Never enter a token or client secret."));
 
   const keys=section("global shortcuts");
+  const range=(from,to,name)=>Array.from({length:to-from+1},(_,i)=>[name(from+i),from+i]);
+  const KEY_CODES=[...range(65,90,n=>String.fromCharCode(n)),...range(48,57,n=>String.fromCharCode(n)),
+    ...range(112,123,n=>"F"+(n-111)),["Left",37],["Up",38],["Right",39],["Down",40],["Space",32],
+    ["Page Up",33],["Page Down",34],["End",35],["Home",36]];
   field(keys,"hotkeys","Register system-wide shortcuts");
   field(keys,"mods","Modifiers","Ctrl+Alt",["Ctrl+Alt","Ctrl+Shift","Alt+Shift"].map(s=>[s,s]));
-  ["Play / pause","Previous","Next","Volume up","Volume down","Mini player","Show window","Toggle desktop widget"].forEach((name,i)=>{
+  ["Play / pause","Previous","Next","Volume up","Volume down","Mini player","Show window","Toggle desktop widget","Like / unlike","Shuffle","Repeat"].forEach((name,i)=>{
     const row=el("label",name),input=el("select");row.className="row";
-    input.add(new Option("Off",0));for(let n=65;n<=90;n++)input.add(new Option(String.fromCharCode(n),n));
+    input.add(new Option("Off",0));for(const [label,code] of KEY_CODES)input.add(new Option(label,code));
     bindings.push(()=>{input.value=prefs.keys[i]??0;});
     input.onchange=()=>{prefs.keys[i]=+input.value;save();};
     row.append(input);keys.append(row);
@@ -372,17 +506,21 @@ addEventListener("DOMContentLoaded", () => {
     const d=e.detail;
     pane.disabled=false;
     const savedKeys=Array.isArray(d.config?.keys)?[...d.config.keys]:[];
-    const defKeys=[80,74,75,85,68,77,83,0];
+    const defKeys=[80,74,75,85,68,77,83,0,0,0,0];
     while(savedKeys.length<defKeys.length)savedKeys.push(defKeys[savedKeys.length]);
-    prefs={bands:Array(10).fill(0),...d.config,keys:savedKeys};
+    prefs={bands:Array(10).fill(0),...d.config,keys:savedKeys,eqPresets:{...d.config?.eqPresets},eqDevices:{...d.config?.eqDevices}};
+    output=d.output;
     note.textContent=(d.private?"PRIVATE · ":d.portable?"PORTABLE · ":"")+"v"+d.version+"  "+d.status;
     list.length=0;list.add(new Option("Saved profiles",""));
     for(const n of d.accounts)list.add(new Option(n,n));
     portable.textContent=d.portable?"Return to local storage":"Enable portable mode";
     privacy.textContent=d.private?"End private session":"Start private session";
-    for(const n of [startup,social,portable,list,name,change,document.getElementById("profile")])n.hidden=d.private;
+    for(const n of [startup,social,parts,history,scrobbling,portable,list,name,change,document.getElementById("profile")])n.hidden=d.private;
     start.textContent=d.timer?"Restart timer":"Start timer";stop.disabled=!d.timer;
+    restartNow.textContent=d.updated?"Restart now to finish the update":"Restart app";
     for(const refresh of bindings)refresh();
+    for(const refresh of connects)refresh(d.scrobblers,d.linking);
+    showOutput();
     devices(d.devices);updateMonitor();
   });
 
@@ -391,7 +529,7 @@ addEventListener("DOMContentLoaded", () => {
   const groups = [
     ["Player",appPanel,appearance,timer],
     ["Sound",audio,viz,lyrics],
-    ["Desktop",startup,integration,widgetSec,social,keys],
+    ["Desktop",startup,integration,widgetSec,parts,history,scrobbling,social,keys],
     ["Profiles",accounts,storage,usage],
     ["Theme",themePanel,document.getElementById("status")]
   ];
